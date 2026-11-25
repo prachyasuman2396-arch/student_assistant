@@ -115,7 +115,36 @@ Query ─► bge-m3 ─┬─► Dense Top-50 (pgvector <=>)
 - `make ingest FILE=path/to/book.pdf`: Run page-level triage on a local PDF.
 
 ### Additional Environment Variables
-See `.env.example` for all tunables (`PYMUPDF_DPI`, `EXTRACTION_CONCURRENCY`, `EMBED_MODEL`, `RERANK_MODEL`, `CELERY_BROKER_URL`, `LANGSMITH_TRACING`, `LANGSMITH_API_KEY`, `LANGSMITH_PROJECT`).
+See `.env.example` for all tunables (`PYMUPDF_DPI`, `EXTRACTION_CONCURRENCY`, `EMBED_MODEL`, `RERANK_MODEL`, `CELERY_BROKER_URL`, `LANGSMITH_TRACING`, `LANGSMITH_API_KEY`, `LANGSMITH_PROJECT`, `TAU_PREFERENCE`, `TAU_GOAL`, `TAU_KNOWLEDGE_STATE`, `SEMANTIC_DEDUP_COSINE`).
+
+---
+
+## 🧠 Normalized 4-Tier Memory & Consolidation Architecture
+
+```mermaid
+erDiagram
+    USERS ||--|| USER_PROFILES : has
+    USERS ||--o{ SEMANTIC_MEMORIES : owns
+    SEMANTIC_MEMORIES ||--|| SEMANTIC_MEMORY_EMBEDDINGS : vector_1024
+    SEMANTIC_MEMORIES ||--o{ SEMANTIC_MEMORY_SOURCES : provenance
+    USERS ||--o{ EPISODIC_EVENTS : logs
+    EPISODIC_EVENTS ||--|| EPISODIC_EVENT_EMBEDDINGS : vector_1024
+    USERS ||--o{ PROCEDURAL_MEMORIES : learns
+    PROCEDURAL_MEMORIES ||--|| PROCEDURAL_MEMORY_EMBEDDINGS : vector_1024
+    PROCEDURAL_MEMORIES ||--o{ PROCEDURAL_MEMORY_INVOCATIONS : tracks
+    USERS ||--o{ CONSOLIDATION_JOBS : audits
+```
+
+### Consolidation Schedule (`app/memory/consolidation/beat_schedule.py`)
+
+| Schedule | Job Type | Purpose |
+|---|---|---|
+| Every hour (`0 * * * *`) | `episodic_to_semantic` | Extract candidate semantic facts from new `episodic_events` (cosine > 0.92 merge) |
+| Daily 02:00 | `semantic_decay_dedup` | Exponential confidence decay (`exp(-dt/tau)`), pairwise merge (> 0.95), soft-deactivate |
+| Daily 03:00 | `knowledge_state_update` | Recompute per-topic mastery & trend from 7-day `quiz_responses` + `flashcard_reviews` |
+| Weekly Sun 04:00 | `procedural_extraction` | Mine recurring >=3-step patterns, insert inactive, activate only after backtest (>=3/5) |
+| Daily 05:00 | `archive_forgotten` | Move inactive memories >90d into `archived_semantic_memories` / `archived_procedural_memories` |
+| Daily 06:00 | `flashcard_review_consolidation` | Roll up 24h `flashcard_reviews` into compact summary `episodic_events` |
 
 ---
 

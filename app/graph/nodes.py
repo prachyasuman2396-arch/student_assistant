@@ -108,6 +108,7 @@ class DentalGraphNodes:
         profile_data = state.get("profile") or memory_bundle.get("profile")
         semantic_mems = memory_bundle.get("semantic_memories") or []
         episodic_mems = memory_bundle.get("episodic_memories") or []
+        procedural_mems = memory_bundle.get("procedural_memories") or []
 
         return {
             "messages": trimmed_messages,
@@ -115,6 +116,7 @@ class DentalGraphNodes:
             "semantic_memories": semantic_mems,
             "long_term_memories": semantic_mems,  # Legacy alias
             "episodic_memories": episodic_mems,
+            "procedural_memories": procedural_mems,
             "plan_revision_count": 0,
             "plan_is_valid": False,
             "plan_validation_error": None,

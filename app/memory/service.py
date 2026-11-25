@@ -156,10 +156,25 @@ class MemoryService:
             except Exception as e:
                 logger.warning(f"Failed to search episodic memories: {e}")
 
+        # 4. Retrieve from normalized vector tables when session is available
+        procedural_memories: List[Dict[str, Any]] = []
+        if self.session is not None:
+            try:
+                from app.memory.retrieval import NormalizedMemoryRetriever
+                norm_ctx = await NormalizedMemoryRetriever(self.session).retrieve(
+                    user_id=user_id, query=query
+                )
+                if norm_ctx.semantic_memories:
+                    semantic_memories = norm_ctx.semantic_memories
+                procedural_memories = norm_ctx.procedural_memories
+            except Exception as ne:
+                logger.debug(f"NormalizedMemoryRetriever skipped/failed: {ne}")
+
         return {
             "profile": profile_data,
             "semantic_memories": semantic_memories,
             "episodic_memories": episodic_memories,
+            "procedural_memories": procedural_memories,
         }
 
     async def extract_and_update_memories(

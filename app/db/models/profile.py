@@ -8,11 +8,28 @@ if TYPE_CHECKING:
     from app.db.models.user import User
 
 
+class AcademicLevel(Base):
+    """Normalized lookup table for academic levels (BDS, DMD, DDS, BDS_POSTGRAD, etc.)."""
+    __tablename__ = "academic_levels"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid.uuid4()))
+    code: Mapped[str] = mapped_column(String(50), unique=True, nullable=False)
+    label: Mapped[str] = mapped_column(String(120), nullable=False)
+
+
+class Institution(Base):
+    """Normalized lookup table for academic institutions."""
+    __tablename__ = "institutions"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid.uuid4()))
+    name: Mapped[str] = mapped_column(String(255), unique=True, nullable=False)
+    country: Mapped[Optional[str]] = mapped_column(String(100), nullable=True)
+
+
 class UserProfile(Base, TimestampMixin):
     """
-    Persistent user profile memory.
-    Stores structured facts about the student to personalize explanations,
-    pedagogical tone, and academic context across all conversations.
+    Persistent user profile (1:1 with users).
+    Holds all identity/preference attributes that change independently of auth credentials.
     """
     __tablename__ = "user_profiles"
 
@@ -22,7 +39,16 @@ class UserProfile(Base, TimestampMixin):
     user_id: Mapped[str] = mapped_column(
         String(36), ForeignKey("users.id", ondelete="CASCADE"), nullable=False
     )
+    full_name: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
     preferred_name: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
+    academic_level_id: Mapped[Optional[str]] = mapped_column(
+        String(36), ForeignKey("academic_levels.id", ondelete="SET NULL"), nullable=True
+    )
+    institution_id: Mapped[Optional[str]] = mapped_column(
+        String(36), ForeignKey("institutions.id", ondelete="SET NULL"), nullable=True
+    )
+    timezone: Mapped[str] = mapped_column(String(64), default="UTC", nullable=False)
+    preferred_language: Mapped[str] = mapped_column(String(16), default="en", nullable=False)
     academic_institution: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
     academic_discipline: Mapped[Optional[str]] = mapped_column(String(255), default="General Studies", nullable=True)
     current_level: Mapped[Optional[str]] = mapped_column(String(100), default="Undergraduate", nullable=True)

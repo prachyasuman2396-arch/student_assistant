@@ -1,6 +1,7 @@
 from celery import Celery
 from kombu import Exchange, Queue
 from app.core.config import settings
+from app.memory.consolidation.beat_schedule import CELERY_BEAT_SCHEDULE
 
 celery_app = Celery(
     "student_assistant_workers",
@@ -29,5 +30,7 @@ celery_app.conf.update(
     task_routes={
         "app.workers.tasks.ingest_document_task": {"queue": "ingestion"},
         "app.workers.tasks.dead_letter_handler": {"queue": "dlq"},
+        "app.workers.tasks.consolidation_job_task": {"queue": "ingestion"},
     },
+    beat_schedule=CELERY_BEAT_SCHEDULE,
 )

@@ -106,6 +106,25 @@ class Settings(BaseSettings):
     LANGSMITH_PROJECT: str = "student_assistant"
     LANGSMITH_ENDPOINT: str = "https://api.smith.langchain.com"
 
+    # Normalized Memory & Consolidation Pipeline
+    SEMANTIC_DEDUP_COSINE: float = 0.92
+    SEMANTIC_MERGE_COSINE: float = 0.95
+    PROCEDURAL_DEDUP_COSINE: float = 0.88
+    SEMANTIC_ARCHIVE_CONFIDENCE: float = 0.05
+    SEMANTIC_ARCHIVE_MIN_RECALL: int = 2
+    SEMANTIC_ARCHIVE_AGE_DAYS: int = 90
+    TAU_PREFERENCE: float = 180.0
+    TAU_GOAL: float = 60.0
+    TAU_KNOWLEDGE_STATE: float = 30.0
+    TAU_PROFILE_FACT: float = 365.0
+    CONSOLIDATION_HOURLY_USER_CAP: int = 50
+    PROCEDURAL_MIN_SUPPORT: int = 3
+    PROCEDURAL_BACKTEST_WINDOW: int = 5
+    PROCEDURAL_BACKTEST_PASS: int = 3
+    MEMORY_RETRIEVAL_TOPK: int = 5
+    CELERY_BEAT_SCHEDULE_PATH: str = "app/memory/consolidation/beat_schedule.py"
+    MEMORY_DUAL_WRITE: bool = True
+
     # Document RAG Settings
     CHUNK_SIZE: int = 800
     CHUNK_OVERLAP: int = 150

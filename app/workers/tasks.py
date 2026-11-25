@@ -56,3 +56,38 @@ def ingest_document_task(self, document_id: str, user_id: str) -> Dict[str, Any]
             {"error": str(exc), "error_type": type(exc).__name__},
         )
         raise
+
+
+@celery_app.task(name="app.workers.tasks.consolidation_job_task")
+def consolidation_job_task(job_type: str, user_id: str | None = None) -> Dict[str, Any]:
+    """Celery Beat entrypoint for scheduled memory consolidation jobs."""
+    async def _run():
+        from app.db.session import AsyncSessionLocal
+        from app.memory.consolidation.jobs import (
+            run_archive_forgotten,
+            run_episodic_to_semantic,
+            run_flashcard_review_consolidation,
+            run_knowledge_state_update,
+            run_procedural_extraction,
+            run_semantic_decay_and_dedup,
+        )
+        dispatch = {
+            "episodic_to_semantic": run_episodic_to_semantic,
+            "semantic_decay_dedup": run_semantic_decay_and_dedup,
+            "knowledge_state_update": run_knowledge_state_update,
+            "procedural_extraction": run_procedural_extraction,
+            "archive_forgotten": run_archive_forgotten,
+            "flashcard_review_consolidation": run_flashcard_review_consolidation,
+        }
+        fn = dispatch[job_type]
+        async with AsyncSessionLocal() as session:
+            job = await fn(session=session, user_id=user_id)
+            return {
+                "id": job.id,
+                "job_type": job.job_type,
+                "status": job.status,
+                "input_count": job.input_count,
+                "output_count": job.output_count,
+            }
+
+    return asyncio.run(_run())

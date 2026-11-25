@@ -1,6 +1,7 @@
 import uuid
+from datetime import datetime
 from typing import List, Optional, TYPE_CHECKING
-from sqlalchemy import String, Boolean
+from sqlalchemy import String, Boolean, DateTime
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 from app.db.base import Base, TimestampMixin
 
@@ -21,8 +22,9 @@ class User(Base, TimestampMixin):
     )
     email: Mapped[str] = mapped_column(String(255), unique=True, index=True, nullable=False)
     hashed_password: Mapped[str] = mapped_column(String(255), nullable=False)
-    full_name: Mapped[str] = mapped_column(String(255), nullable=True)
-    academic_level: Mapped[str] = mapped_column(String(100), default="Student", nullable=False)
+    password_changed_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    full_name: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)  # deprecated: use user_profiles
+    academic_level: Mapped[str] = mapped_column(String(100), default="Student", nullable=False)  # deprecated: use user_profiles.academic_level_id
     is_active: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
 
     conversations: Mapped[List["Conversation"]] = relationship(

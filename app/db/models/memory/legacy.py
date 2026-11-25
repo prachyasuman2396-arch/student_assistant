@@ -10,9 +10,7 @@ if TYPE_CHECKING:
 
 class LongTermMemory(Base, TimestampMixin):
     """
-    Persistent long-term learning memory.
-    Stores cross-conversation facts such as saved topics, study goals,
-    revision progress, summaries, and topics requiring further study.
+    Legacy persistent long-term learning memory (kept during dual-write phase).
     """
     __tablename__ = "long_term_memories"
 
@@ -22,9 +20,7 @@ class LongTermMemory(Base, TimestampMixin):
     user_id: Mapped[str] = mapped_column(
         String(36), ForeignKey("users.id", ondelete="CASCADE"), index=True, nullable=False
     )
-    memory_type: Mapped[str] = mapped_column(
-        String(50), index=True, nullable=False
-    )  # "preference", "saved_topic", "study_goal", "revision_topic", "summary", "study_plan"
+    memory_type: Mapped[str] = mapped_column(String(50), index=True, nullable=False)
     content: Mapped[str] = mapped_column(Text, nullable=False)
     topic: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
     importance: Mapped[int] = mapped_column(Integer, default=1, nullable=False)

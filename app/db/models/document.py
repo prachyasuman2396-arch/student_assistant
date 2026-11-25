@@ -43,3 +43,39 @@ class Document(Base, TimestampMixin):
     __table_args__ = (
         Index("ix_documents_content_hash", "user_id", "content_hash"),
     )
+
+
+class DocumentPage(Base):
+    """Normalized page-level triage metadata for each uploaded document."""
+    __tablename__ = "document_pages"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid.uuid4()))
+    doc_id: Mapped[str] = mapped_column(
+        String(36), ForeignKey("documents.id", ondelete="CASCADE"), index=True, nullable=False
+    )
+    page_number: Mapped[int] = mapped_column(Integer, nullable=False)
+    word_count: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    triage_result: Mapped[Optional[dict]] = mapped_column(JSON, nullable=True)
+
+
+class DocumentTag(Base):
+    """Normalized, deduplicated user-scoped document tags."""
+    __tablename__ = "document_tags"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid.uuid4()))
+    user_id: Mapped[str] = mapped_column(
+        String(36), ForeignKey("users.id", ondelete="CASCADE"), index=True, nullable=False
+    )
+    name: Mapped[str] = mapped_column(String(100), nullable=False)
+
+
+class DocumentTagMap(Base):
+    """Many-to-many mapping between documents and normalized document_tags."""
+    __tablename__ = "document_tag_map"
+
+    doc_id: Mapped[str] = mapped_column(
+        String(36), ForeignKey("documents.id", ondelete="CASCADE"), primary_key=True
+    )
+    tag_id: Mapped[str] = mapped_column(
+        String(36), ForeignKey("document_tags.id", ondelete="CASCADE"), primary_key=True
+    )

@@ -84,6 +84,7 @@ class AgentState(TypedDict, total=False):
     long_term_memories: List[Dict[str, Any]]
     semantic_memories: List[Dict[str, Any]]
     episodic_memories: List[Dict[str, Any]]
+    procedural_memories: List[Dict[str, Any]]
     extracted_memories: List[Dict[str, Any]]
 
     # Planner & Validation

@@ -1,6 +1,7 @@
 import uuid
+from datetime import datetime
 from typing import List, Optional, TYPE_CHECKING
-from sqlalchemy import String, ForeignKey, JSON
+from sqlalchemy import String, ForeignKey, JSON, DateTime
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 from app.db.base import Base, TimestampMixin
 
@@ -20,6 +21,8 @@ class Conversation(Base, TimestampMixin):
     )
     title: Mapped[str] = mapped_column(String(255), default="New Study Session", nullable=False)
     metadata_json: Mapped[Optional[dict]] = mapped_column(JSON, default=dict, nullable=True)
+    last_message_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    archived_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
 
     user: Mapped["User"] = relationship("User", back_populates="conversations")
     messages: Mapped[List["Message"]] = relationship(
