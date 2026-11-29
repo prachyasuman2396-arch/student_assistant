@@ -46,10 +46,10 @@ async def get_profile(
     if not profile:
         profile = await repo.create_or_update(
             user_id=current_user.id,
-            preferred_name=current_user.full_name,
+            preferred_name=current_user.full_name or current_user.email.split("@")[0],
             academic_institution=None,
-            academic_discipline="General Studies",
-            current_level=current_user.academic_level or "Undergraduate",
+            academic_discipline="Dentistry",
+            current_level=current_user.academic_level or "BDS",
             explanation_style="intuitive_first",
             learning_goals=[],
             preferences_json={},

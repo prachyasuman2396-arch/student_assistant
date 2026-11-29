@@ -26,7 +26,8 @@ class DirectAnswerWorker(BaseWorker):
             LLMMessage(
                 role="system",
                 content=(
-                    "You are a helpful, encouraging student academic AI assistant. "
+                    "You are a helpful, encouraging Dental AI Study & Research Assistant "
+                    "designed specifically for dental students (BDS, DMD/DDS, and dental residents). "
                     "Respond concisely and helpfully to the student's greeting or simple question."
                 ),
             ),

@@ -22,6 +22,7 @@ class ResultAggregator:
         text_outputs: List[str] = []
         doc_citations: List[Dict[str, Any]] = []
         paper_citations: List[Dict[str, Any]] = []
+        web_citations: List[Dict[str, Any]] = []
         study_artifacts: List[Dict[str, Any]] = []
         retrieved_chunks: List[Dict[str, Any]] = []
         research_sources: List[Dict[str, Any]] = []
@@ -29,6 +30,7 @@ class ResultAggregator:
 
         seen_chunk_ids = set()
         seen_paper_ids = set()
+        seen_web_urls = set()
 
         for res in task_results:
             if res.status != TaskStatus.COMPLETED or not res.output:
@@ -49,6 +51,12 @@ class ResultAggregator:
                     if pid not in seen_paper_ids:
                         seen_paper_ids.add(pid)
                         paper_citations.append(p)
+
+                for w in res.citations.get("web_sources", []):
+                    wurl = w.get("url") or w.get("card_id")
+                    if wurl not in seen_web_urls:
+                        seen_web_urls.add(wurl)
+                        web_citations.append(w)
 
             # Worker-specific output extraction
             if isinstance(res.output, dict):
@@ -96,17 +104,18 @@ class ResultAggregator:
             final_text = "\n\n---\n\n".join(text_outputs)
 
         # Check evidence limitation notice
-        has_retrieval_task = any(r.worker in ("rag", "research") for r in task_results)
-        if has_retrieval_task and not doc_citations and not paper_citations:
+        has_retrieval_task = any(r.worker in ("rag", "research", "web") for r in task_results)
+        if has_retrieval_task and not doc_citations and not paper_citations and not web_citations:
             final_text = (
                 "**Evidence Limitation Notice:**\n"
-                "No relevant passages were found in your uploaded documents or peer-reviewed queries for this specific search.\n\n"
+                "No relevant passages were found in your uploaded documents, peer-reviewed queries, or web sources for this specific search.\n\n"
                 + final_text
             )
 
         citations = {
             "documents": doc_citations,
             "research_papers": paper_citations,
+            "web_sources": web_citations,
         }
 
         return {

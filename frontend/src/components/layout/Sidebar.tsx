@@ -10,11 +10,10 @@ import {
   GraduationCap,
   Trash2,
   Sparkles,
-  ChevronLeft,
-  ChevronRight,
-  User,
+  Settings,
+  LogIn,
 } from "lucide-react";
-import { ConversationItem } from "@/services/api";
+import { AuthUser, ConversationItem, StudentProfile } from "@/services/api";
 import { ThemeToggle } from "@/components/theme/ThemeToggle";
 
 interface SidebarProps {
@@ -25,8 +24,19 @@ interface SidebarProps {
   onDeleteConversation: (id: string) => void;
   onOpenStudyTools?: () => void;
   onOpenLibrary?: () => void;
+  onOpenSettings?: () => void;
+  onOpenAuth?: () => void;
+  authUser?: AuthUser | null;
+  userProfile?: StudentProfile | null;
   isOpen: boolean;
   onToggleOpen: () => void;
+}
+
+function getInitials(name: string): string {
+  const parts = name.trim().split(/\s+/).filter(Boolean);
+  if (parts.length === 0) return "DA";
+  if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
+  return (parts[0][0] + parts[parts.length - 1][0]).toUpperCase();
 }
 
 export function Sidebar({
@@ -37,6 +47,10 @@ export function Sidebar({
   onDeleteConversation,
   onOpenStudyTools,
   onOpenLibrary,
+  onOpenSettings,
+  onOpenAuth,
+  authUser,
+  userProfile,
   isOpen,
   onToggleOpen,
 }: SidebarProps) {
@@ -72,9 +86,9 @@ export function Sidebar({
               </div>
               <div>
                 <h1 className="font-semibold text-sm tracking-tight text-[var(--text-primary)]">
-                  Study AI
+                  Dental AI
                 </h1>
-                <p className="text-[10px] text-[var(--text-muted)]">AI Study Companion</p>
+                <p className="text-[10px] text-[var(--text-muted)]">Dental Study Companion</p>
               </div>
             </div>
 
@@ -168,21 +182,54 @@ export function Sidebar({
           )}
         </div>
 
-        {/* Bottom Profile Badge: Student Scholar */}
+        {/* Bottom Account Profile & Settings (or ChatGPT-style Log in button for guests) */}
         <div className="p-3 border-t border-[var(--border-light)] bg-black/2 dark:bg-white/2">
-          <div className="flex items-center gap-2.5 px-2 py-1.5 rounded-xl">
-            <div className="w-8 h-8 rounded-full bg-gradient-to-tr from-violet-500 to-indigo-400 text-white flex items-center justify-center font-semibold text-xs shadow-sm">
-              SS
-            </div>
-            <div className="truncate">
-              <div className="text-xs font-semibold text-[var(--text-primary)] truncate">
-                Student Scholar
+          {authUser ? (
+            <button
+              type="button"
+              onClick={onOpenSettings}
+              className="w-full flex items-center justify-between gap-2.5 px-2.5 py-2 rounded-xl hover:bg-black/5 dark:hover:bg-white/5 transition-colors cursor-pointer text-left"
+            >
+              <div className="flex items-center gap-2.5 min-w-0">
+                <div className="w-8 h-8 rounded-full bg-gradient-to-tr from-violet-500 to-indigo-400 text-white flex items-center justify-center font-semibold text-xs shadow-sm flex-shrink-0">
+                  {getInitials(
+                    userProfile?.preferred_name ||
+                      authUser.full_name ||
+                      authUser.email
+                  )}
+                </div>
+                <div className="truncate">
+                  <div className="text-xs font-semibold text-[var(--text-primary)] truncate">
+                    {userProfile?.preferred_name ||
+                      authUser.full_name ||
+                      authUser.email}
+                  </div>
+                  <div className="text-[10px] text-[var(--text-muted)] truncate">
+                    {userProfile?.current_level || authUser.academic_level}
+                  </div>
+                </div>
               </div>
-              <div className="text-[10px] text-[var(--text-muted)] truncate">
-                University Scholar
+              <Settings className="w-4 h-4 text-[var(--text-muted)] flex-shrink-0" />
+            </button>
+          ) : (
+            <button
+              type="button"
+              onClick={onOpenAuth}
+              className="w-full flex items-center gap-2.5 px-3 py-2.5 rounded-xl bg-violet-600/10 hover:bg-violet-600/20 border border-violet-500/20 text-left transition-colors cursor-pointer"
+            >
+              <div className="w-8 h-8 rounded-full bg-violet-600 text-white flex items-center justify-center flex-shrink-0 shadow-sm">
+                <LogIn className="w-4 h-4" />
               </div>
-            </div>
-          </div>
+              <div className="min-w-0">
+                <div className="text-xs font-semibold text-[var(--text-primary)]">
+                  Log in / Sign up
+                </div>
+                <div className="text-[10px] text-[var(--text-muted)] truncate">
+                  For personalized study & memory
+                </div>
+              </div>
+            </button>
+          )}
         </div>
       </aside>
     </>

@@ -16,6 +16,7 @@ from app.db.models.study import (
 )
 from app.db.models.profile import AcademicLevel, Institution, UserProfile
 from app.db.models.episodic_memory import EpisodicMemory
+from app.db.models.web_evidence_card import WebEvidenceCard
 from app.db.models.memory import (
     LongTermMemory,
     SemanticMemory,
@@ -72,4 +73,5 @@ __all__ = [
     "ArchivedProceduralMemory",
     "ProceduralTemplate",
     "ConsolidationJob",
+    "WebEvidenceCard",
 ]

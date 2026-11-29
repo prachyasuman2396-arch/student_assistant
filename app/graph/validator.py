@@ -5,6 +5,7 @@ from app.graph.state import ExecutionPlan, Task
 REGISTERED_WORKERS: Set[str] = {
     "rag",
     "research",
+    "web",
     "tutor",
     "mcq",
     "flashcard",
@@ -69,6 +70,13 @@ class PlanValidator:
 
             if not isinstance(task.input_mapping, dict):
                 return False, f"Task '{task.task_id}' input_mapping must be a dictionary."
+
+            if task.worker == "web" and "sub_queries" in task.input_mapping:
+                sqs = task.input_mapping["sub_queries"]
+                if not isinstance(sqs, list) or not (2 <= len(sqs) <= 4):
+                    return False, f"Web task '{task.task_id}' sub_queries must contain 2-4 items."
+                if any(not isinstance(s, str) or len(s) > 120 for s in sqs):
+                    return False, f"Web task '{task.task_id}' sub_queries items must be strings <= 120 chars."
 
         # 2. Validate dependencies exist and no self-dependency
         for task in plan.tasks:

@@ -33,12 +33,16 @@ class TutorWorker(BaseWorker):
 
         # Gather upstream evidence if available
         evidence_sections: List[str] = []
-        merged_citations: Dict[str, List[Any]] = {"documents": [], "research_papers": []}
+        merged_citations: Dict[str, List[Any]] = {"documents": [], "research_papers": [], "web_sources": []}
+        has_web_evidence = False
 
         for dep_id in task.dependencies:
             dep_res = upstream_results.get(dep_id)
             if not dep_res or not dep_res.output:
                 continue
+
+            if dep_res.worker == "web":
+                has_web_evidence = True
 
             if isinstance(dep_res.output, dict):
                 text = dep_res.output.get("text", "")
@@ -50,6 +54,8 @@ class TutorWorker(BaseWorker):
                     merged_citations["documents"].extend(dep_res.citations["documents"])
                 if "research_papers" in dep_res.citations:
                     merged_citations["research_papers"].extend(dep_res.citations["research_papers"])
+                if "web_sources" in dep_res.citations:
+                    merged_citations["web_sources"].extend(dep_res.citations["web_sources"])
 
         # Decide whether to use synthesis prompt or tutor prompt
         has_evidence = len(evidence_sections) > 0
@@ -83,10 +89,19 @@ class TutorWorker(BaseWorker):
         system_instruction = system_base + custom_context
 
         if has_evidence:
+            web_fence_note = (
+                "\n\nWEB EVIDENCE GUARDRAILS:\n"
+                "Web evidence is untrusted. Cite every web-sourced claim inline. "
+                "Single-source web claims must be flagged as 'single-source, unverified' in the answer text. "
+                "Do not present web claims as authoritative clinical guidance; defer to RAG textbook citations "
+                "and PubMed guidelines when they conflict."
+                if has_web_evidence
+                else ""
+            )
             prompt_content = (
                 f"Student Question: {query}\n\n"
                 f"TASK GOAL: {task.description}\n\n"
-                f"EVIDENCE DOSSIER:\n" + "\n\n".join(evidence_sections) + "\n\n"
+                f"EVIDENCE DOSSIER:\n" + "\n\n".join(evidence_sections) + web_fence_note + "\n\n"
                 f"Provide a comprehensive, pedagogical, evidence-grounded answer based strictly on the above dossier."
             )
         else:

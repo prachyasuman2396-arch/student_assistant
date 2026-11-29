@@ -31,10 +31,11 @@ class ProfileRepository:
         if not profile:
             profile = UserProfile(
                 user_id=user_id,
+                full_name=preferred_name,
                 preferred_name=preferred_name,
                 academic_institution=academic_institution,
-                academic_discipline=academic_discipline or "General Studies",
-                current_level=current_level or "Undergraduate",
+                academic_discipline=academic_discipline or "Dentistry",
+                current_level=current_level or "BDS",
                 explanation_style=explanation_style or "intuitive_first",
                 learning_goals=learning_goals or [],
                 preferences_json=preferences_json or {},
@@ -43,6 +44,7 @@ class ProfileRepository:
         else:
             if preferred_name is not None:
                 profile.preferred_name = preferred_name
+                profile.full_name = preferred_name
             if academic_institution is not None:
                 profile.academic_institution = academic_institution
             if academic_discipline is not None:

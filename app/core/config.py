@@ -125,6 +125,29 @@ class Settings(BaseSettings):
     CELERY_BEAT_SCHEDULE_PATH: str = "app/memory/consolidation/beat_schedule.py"
     MEMORY_DUAL_WRITE: bool = True
 
+    # Web Worker Settings
+    WEB_WORKER_ENABLED: bool = True
+    WEB_WORKER_MAX_URLS_PER_QUERY: int = 5
+    WEB_WORKER_MAX_FETCH_MB: int = 10
+    WEB_WORKER_FETCH_TIMEOUT_S: float = 30.0
+    WEB_WORKER_PLAYWRIGHT_ENABLED: bool = True
+    WEB_WORKER_PLAYWRIGHT_MAX_PER_INVOCATION: int = 1
+    WEB_WORKER_RELEVANCE_FLOOR: float = 0.55
+    WEB_WORKER_CREDIBILITY_FLOOR: float = 3.0
+    WEB_WORKER_FRESHNESS_STALE_DAYS: int = 540
+    WEB_WORKER_MAX_CARDS_PER_SOURCE: int = 3
+    WEB_WORKER_MAX_CARDS_PER_INVOCATION: int = 10
+    WEB_WORKER_LLM_VIRTUAL_MODEL: str = "web_compression"
+    WEB_WORKER_PER_USER_DAILY_CAP: int = 50
+    WEB_WORKER_SEARCH_PROVIDER: str = "tavily"  # tavily | brave | serper
+    WEB_WORKER_CORROBORATION_COSINE: float = 0.85
+    WEB_CACHE_TTL_NEWS_S: int = 3600
+    WEB_CACHE_TTL_GUIDELINE_S: int = 604800
+    WEB_CACHE_TTL_FOUNDATIONAL_S: int = 2592000
+    BRAVE_SEARCH_API_KEY: str = ""
+    SERPER_API_KEY: str = ""
+    SUPPORT_EMAIL: str = "contact@yourdomain.edu"
+
     # Document RAG Settings
     CHUNK_SIZE: int = 800
     CHUNK_OVERLAP: int = 150

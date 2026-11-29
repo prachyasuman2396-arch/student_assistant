@@ -148,6 +148,15 @@ erDiagram
 
 ---
 
+## 🌐 Web Worker (`app/research/web/`)
+
+Peer worker under the Deterministic Orchestrator for fetching, validating, compressing, and corroborating general-web dental/medical guidelines (ADA, FDA, CDC, DailyMed) and recent news. See [WEB_WORKER.md](WEB_WORKER.md) for the full architecture diagram, 7-layer validation & SSRF security model, credibility rubric, environment variables, and incident runbooks.
+
+- **Planner Dispatch Rules**: Included for queries mentioning `"latest"`, `"guidelines"`, `"current recommendation"`, `"recent"`, `"FDA"`, `"ADA"`, `"drug label"`, `"package insert"`, `"news"`, or licensure; runs in parallel with `"research"` (PubMed) when evidence synthesis is requested.
+- **Security & Isolation**: `https://`-only SSRF guard with DNS IP pinning, `robots.txt` respect, `app/prompts/sanitizer.py` prompt-injection defense, `<untrusted_web_evidence>` fencing, per-user daily caps (`WEB_WORKER_PER_USER_DAILY_CAP`), and `user_id`-scoped `web_evidence_cards` in PostgreSQL + pgvector.
+
+---
+
 ## 🚀 Quick Start
 
 ### 1. Prerequisites

@@ -22,6 +22,7 @@ from app.graph.workers import (
     FlashcardWorker,
     DirectAnswerWorker,
 )
+from app.research.web import WebWorker
 from app.memory.service import MemoryService
 from app.llm.router import LLMRouter
 from app.llm.schemas import TaskType, ComplexityLevel, LLMMessage
@@ -70,6 +71,7 @@ class DentalGraphNodes:
         self.workers: Dict[str, BaseWorker] = {
             "rag": RAGWorker(retriever_factory=self.retriever_factory),
             "research": ResearchWorker(research_service=self.research),
+            "web": WebWorker(router=self.router),
             "tutor": TutorWorker(router=self.router),
             "mcq": MCQWorker(router=self.router, study_service_factory=self.study_service_factory),
             "flashcard": FlashcardWorker(router=self.router, study_service_factory=self.study_service_factory),
@@ -293,6 +295,27 @@ class DentalGraphNodes:
             study_artifacts=artifacts,
             session_id=session_id,
         )
+
+        # Log web_research_performed episodic event when WebWorker ran
+        if mem_svc.episodic_repo and user_id:
+            for tr in state.get("task_results", []):
+                if tr.get("worker") == "web" and tr.get("status") == TaskStatus.COMPLETED:
+                    out = tr.get("output") or {}
+                    try:
+                        await mem_svc.episodic_repo.add_episode(
+                            user_id=user_id,
+                            event_type="web_research_performed",
+                            topic=last_query[:100] or "Web Research",
+                            summary=f"Web research performed with {len(out.get('cards', []))} cards ({out.get('corroborated_claims_count', 0)} corroborated).",
+                            details_json={
+                                "sub_queries": out.get("sub_queries", []),
+                                "sources_used": [c.get("source_url") for c in out.get("cards", [])],
+                                "corroborated_claims_count": out.get("corroborated_claims_count", 0),
+                            },
+                            session_id=session_id,
+                        )
+                    except Exception as we:
+                        logger.warning(f"Could not log web_research_performed episode: {we}")
 
         return {
             "extracted_memories": update_result.get("semantic", []) + update_result.get("episodic", []),

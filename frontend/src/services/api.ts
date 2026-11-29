@@ -99,6 +99,26 @@ export interface Flashcard {
   difficulty: string;
 }
 
+export interface AuthUser {
+  id: string;
+  email: string;
+  full_name?: string | null;
+  academic_level: string;
+  is_active: boolean;
+}
+
+export interface StudentProfile {
+  id: string;
+  user_id: string;
+  preferred_name?: string | null;
+  academic_institution?: string | null;
+  academic_discipline?: string | null;
+  current_level?: string | null;
+  explanation_style?: string | null;
+  learning_goals: string[];
+  preferences_json: Record<string, unknown>;
+}
+
 class StudyApiClient {
   private token: string | null = null;
 
@@ -108,10 +128,18 @@ class StudyApiClient {
     }
   }
 
-  private setToken(tok: string) {
+  public isAuthenticated(): boolean {
+    return Boolean(this.token);
+  }
+
+  private setToken(tok: string | null) {
     this.token = tok;
     if (typeof window !== "undefined") {
-      localStorage.setItem("student_token", tok);
+      if (tok) {
+        localStorage.setItem("student_token", tok);
+      } else {
+        localStorage.removeItem("student_token");
+      }
     }
   }
 
@@ -125,51 +153,101 @@ class StudyApiClient {
     return headers;
   }
 
+  async login(email: string, password: string): Promise<void> {
+    const res = await fetch(`${API_BASE_URL}/api/v1/auth/login`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ email, password }),
+    });
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({}));
+      throw new Error(err.detail || "Invalid email or password.");
+    }
+    const data = await res.json();
+    this.setToken(data.access_token);
+  }
+
+  async register(
+    email: string,
+    password: string,
+    fullName: string,
+    academicLevel: string
+  ): Promise<void> {
+    const res = await fetch(`${API_BASE_URL}/api/v1/auth/register`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        email,
+        password,
+        full_name: fullName,
+        academic_level: academicLevel,
+      }),
+    });
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({}));
+      throw new Error(err.detail || "Could not create account.");
+    }
+    const data = await res.json();
+    this.setToken(data.access_token);
+  }
+
+  logout(): void {
+    this.setToken(null);
+  }
+
+  async getMe(): Promise<AuthUser | null> {
+    if (!this.token) return null;
+    try {
+      const res = await fetch(`${API_BASE_URL}/api/v1/auth/me`, {
+        headers: this.getHeaders(),
+      });
+      if (res.status === 401) {
+        this.setToken(null);
+        return null;
+      }
+      if (res.ok) return await res.json();
+    } catch {
+      // ignore network error
+    }
+    return null;
+  }
+
+  async getProfile(): Promise<StudentProfile | null> {
+    if (!this.token) return null;
+    try {
+      const res = await fetch(`${API_BASE_URL}/api/v1/profile`, {
+        headers: this.getHeaders(),
+      });
+      if (res.status === 401) {
+        this.setToken(null);
+        return null;
+      }
+      if (res.ok) return await res.json();
+    } catch {
+      // ignore
+    }
+    return null;
+  }
+
+  async updateProfile(payload: Partial<StudentProfile>): Promise<StudentProfile | null> {
+    if (!this.token) throw new Error("Not authenticated.");
+    const res = await fetch(`${API_BASE_URL}/api/v1/profile`, {
+      method: "PUT",
+      headers: this.getHeaders(),
+      body: JSON.stringify(payload),
+    });
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({}));
+      throw new Error(err.detail || "Failed to save settings.");
+    }
+    return await res.json();
+  }
+
   /**
-   * Automatically ensure student authenticated session exists.
+   * Return JWT token if logged in, or empty string for guest chat mode.
    */
   async ensureSession(): Promise<string> {
-    if (this.token) return this.token;
-
-    try {
-      // Attempt login first
-      const loginRes = await fetch(`${API_BASE_URL}/api/v1/auth/login`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          email: "student@university.edu",
-          password: "StudentPassword2026!",
-        }),
-      });
-
-      if (loginRes.ok) {
-        const data = await loginRes.json();
-        this.setToken(data.access_token);
-        return data.access_token;
-      }
-
-      // If not registered yet, register
-      const regRes = await fetch(`${API_BASE_URL}/api/v1/auth/register`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          email: "student@university.edu",
-          password: "StudentPassword2026!",
-          full_name: "Student Scholar",
-          academic_level: "University Student",
-        }),
-      });
-
-      if (regRes.ok) {
-        const data = await regRes.json();
-        this.setToken(data.access_token);
-        return data.access_token;
-      }
-    } catch (e) {
-      console.warn("Backend authentication connection attempt failed:", e);
-    }
-
-    return "guest_session";
+    return this.token || "";
   }
 
   async checkHealth(): Promise<{ status: string; database?: string; pgvector_extension?: string }> {
@@ -357,34 +435,6 @@ class StudyApiClient {
     } finally {
       reader.releaseLock();
     }
-  }
-
-  async getProfile(): Promise<UserProfileData | null> {
-    await this.ensureSession();
-    try {
-      const res = await fetch(`${API_BASE_URL}/api/v1/profile`, {
-        headers: this.getHeaders(),
-      });
-      if (res.ok) return await res.json();
-    } catch (e) {
-      console.error("Failed to fetch profile:", e);
-    }
-    return null;
-  }
-
-  async updateProfile(data: UserProfileData): Promise<UserProfileData | null> {
-    await this.ensureSession();
-    try {
-      const res = await fetch(`${API_BASE_URL}/api/v1/profile`, {
-        method: "PUT",
-        headers: this.getHeaders(),
-        body: JSON.stringify(data),
-      });
-      if (res.ok) return await res.json();
-    } catch (e) {
-      console.error("Failed to update profile:", e);
-    }
-    return null;
   }
 
   async getMemories(): Promise<LongTermMemoryItem[]> {

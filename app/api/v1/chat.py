@@ -1,5 +1,6 @@
 import json
 import time
+import uuid
 from typing import Optional, Dict, Any, List, AsyncGenerator
 from fastapi import APIRouter, Depends, HTTPException, status
 from fastapi.responses import StreamingResponse
@@ -13,7 +14,7 @@ from app.db.repositories.episodic_repo import EpisodicRepository
 from app.study.service import StudyService
 from app.graph.checkpoint import get_checkpointer
 from app.core.config import settings
-from app.api.dependencies import get_current_user
+from app.api.dependencies import get_current_user, get_optional_current_user
 from app.db.models.user import User
 from app.llm.router import LLMRouter
 from app.llm.schemas import TaskType, ComplexityLevel, LLMMessage
@@ -53,33 +54,39 @@ class ChatResponse(BaseModel):
 @router.post("", response_model=ChatResponse)
 async def chat_endpoint(
     req: ChatRequest,
-    current_user: User = Depends(get_current_user),
+    current_user: Optional[User] = Depends(get_optional_current_user),
     session: AsyncSession = Depends(get_db),
 ):
     start_time = time.perf_counter()
     conv_repo = ConversationRepository(session)
+    is_authenticated = current_user is not None
+    user_id = current_user.id if current_user else ""
 
-    # 1. Resolve or create conversation
-    if req.conversation_id:
-        conv = await conv_repo.get_by_id(req.conversation_id, current_user.id)
-        if not conv:
-            raise HTTPException(status_code=404, detail="Conversation not found or access denied.")
-        conversation_id = conv.id
+    # 1. Resolve or create conversation (DB-persisted for logged-in users, ephemeral for guests)
+    if is_authenticated:
+        if req.conversation_id:
+            conv = await conv_repo.get_by_id(req.conversation_id, user_id)
+            if not conv:
+                raise HTTPException(status_code=404, detail="Conversation not found or access denied.")
+            conversation_id = conv.id
+        else:
+            initial_title = req.message[:50].strip() or "Study Session"
+            conv = await conv_repo.create(user_id=user_id, title=initial_title)
+            conversation_id = conv.id
+
+        # 2. Persist user message
+        await conv_repo.add_message(
+            conversation_id=conversation_id,
+            role="user",
+            content=req.message,
+        )
+
+        # 3. Fetch recent conversation history
+        history = await conv_repo.get_messages(conversation_id, user_id)
+        history_messages = [{"role": m.role, "content": m.content} for m in history]
     else:
-        initial_title = req.message[:50].strip() or "Study Session"
-        conv = await conv_repo.create(user_id=current_user.id, title=initial_title)
-        conversation_id = conv.id
-
-    # 2. Persist user message
-    await conv_repo.add_message(
-        conversation_id=conversation_id,
-        role="user",
-        content=req.message,
-    )
-
-    # 3. Fetch recent conversation history
-    history = await conv_repo.get_messages(conversation_id, current_user.id)
-    history_messages = [{"role": m.role, "content": m.content} for m in history]
+        conversation_id = req.conversation_id or f"guest-{uuid.uuid4()}"
+        history_messages = [{"role": "user", "content": req.message}]
 
     # 4. Construct tools & nodes
     router_instance = LLMRouter()
@@ -122,47 +129,48 @@ async def chat_endpoint(
                 # 5b. status event: context loading
                 yield f"event: status\ndata: {json.dumps({'type': 'status', 'status': 'loading_context', 'message': 'Loading study profile and context...'})}\n\n"
 
-                p_repo = ProfileRepository(session)
-                m_repo = MemoryRepository(session)
-
                 profile_data: Dict[str, Any] = {}
-                try:
-                    p_obj = await p_repo.get_by_user_id(current_user.id)
-                    if p_obj and hasattr(p_obj, "preferred_name") and not hasattr(p_obj.preferred_name, "__await__"):
-                        profile_data = {
-                            "preferred_name": p_obj.preferred_name,
-                            "academic_discipline": p_obj.academic_discipline,
-                            "current_level": p_obj.current_level,
-                            "explanation_style": p_obj.explanation_style,
-                            "learning_goals": p_obj.learning_goals or [],
-                        }
-                except Exception as pe:
-                    logger.debug(f"Could not load user profile in streaming: {pe}")
-
                 memories_data: List[Dict[str, Any]] = []
-                try:
-                    memories_objs = await m_repo.search_memories(
-                        user_id=current_user.id, query=req.message, limit=5
-                    )
-                    if isinstance(memories_objs, list):
-                        memories_data = [
-                            {
-                                "topic": getattr(m, "topic", ""),
-                                "content": getattr(m, "content", ""),
-                                "memory_type": getattr(m, "memory_type", ""),
+                if is_authenticated:
+                    p_repo = ProfileRepository(session)
+                    m_repo = MemoryRepository(session)
+
+                    try:
+                        p_obj = await p_repo.get_by_user_id(user_id)
+                        if p_obj and hasattr(p_obj, "preferred_name") and not hasattr(p_obj.preferred_name, "__await__"):
+                            profile_data = {
+                                "preferred_name": p_obj.preferred_name,
+                                "academic_discipline": p_obj.academic_discipline,
+                                "current_level": p_obj.current_level,
+                                "explanation_style": p_obj.explanation_style,
+                                "learning_goals": p_obj.learning_goals or [],
                             }
-                            for m in memories_objs
-                            if hasattr(m, "content") and not hasattr(getattr(m, "content"), "__await__")
-                        ]
-                except Exception as me:
-                    logger.debug(f"Could not search memories in streaming: {me}")
+                    except Exception as pe:
+                        logger.debug(f"Could not load user profile in streaming: {pe}")
+
+                    try:
+                        memories_objs = await m_repo.search_memories(
+                            user_id=user_id, query=req.message, limit=5
+                        )
+                        if isinstance(memories_objs, list):
+                            memories_data = [
+                                {
+                                    "topic": getattr(m, "topic", ""),
+                                    "content": getattr(m, "content", ""),
+                                    "memory_type": getattr(m, "memory_type", ""),
+                                }
+                                for m in memories_objs
+                                if hasattr(m, "content") and not hasattr(getattr(m, "content"), "__await__")
+                            ]
+                    except Exception as me:
+                        logger.debug(f"Could not search memories in streaming: {me}")
 
                 # 5c. status event: classification
                 yield f"event: status\ndata: {json.dumps({'type': 'status', 'status': 'classifying', 'message': 'Analyzing query intent and complexity...'})}\n\n"
 
                 state: AgentState = {
                     "messages": history_messages,
-                    "user_id": current_user.id,
+                    "user_id": user_id,
                     "conversation_id": conversation_id,
                     "document_id": req.document_id,
                     "profile": profile_data,
@@ -362,20 +370,21 @@ async def chat_endpoint(
 
                 latency_ms = (time.perf_counter() - start_time) * 1000.0
 
-                # 5h. Persist assistant response exactly once
-                await conv_repo.add_message(
-                    conversation_id=conversation_id,
-                    role="assistant",
-                    content=full_answer,
-                    provider=selected_provider,
-                    model=selected_model,
-                    latency_ms=latency_ms,
-                    citations=citations_meta,
-                )
+                # 5h. Persist assistant response & update memory for logged-in users
+                if is_authenticated:
+                    await conv_repo.add_message(
+                        conversation_id=conversation_id,
+                        role="assistant",
+                        content=full_answer,
+                        provider=selected_provider,
+                        model=selected_model,
+                        latency_ms=latency_ms,
+                        citations=citations_meta,
+                    )
 
-                # 5i. Trigger long-term memory extraction hook
-                state["answer"] = full_answer
-                await nodes.save_turn(state)
+                    # 5i. Trigger long-term memory extraction hook
+                    state["answer"] = full_answer
+                    await nodes.save_turn(state)
 
                 # 5j. message_end event
                 end_payload = json.dumps({
@@ -410,10 +419,10 @@ async def chat_endpoint(
 
     initial_state: AgentState = {
         "messages": history_messages,
-        "user_id": current_user.id,
+        "user_id": user_id,
         "conversation_id": conversation_id,
         "document_id": req.document_id,
-        "academic_level": current_user.academic_level,
+        "academic_level": current_user.academic_level if current_user else "BDS",
         "retry_count": 0,
         "retrieved_chunks": [],
         "research_sources": [],
@@ -435,16 +444,17 @@ async def chat_endpoint(
 
     latency_ms = (time.perf_counter() - start_time) * 1000.0
 
-    # Persist assistant turn exactly once
-    await conv_repo.add_message(
-        conversation_id=conversation_id,
-        role="assistant",
-        content=answer,
-        provider=provider,
-        model=model,
-        latency_ms=latency_ms,
-        citations=citations,
-    )
+    # Persist assistant turn for authenticated users
+    if is_authenticated:
+        await conv_repo.add_message(
+            conversation_id=conversation_id,
+            role="assistant",
+            content=answer,
+            provider=provider,
+            model=model,
+            latency_ms=latency_ms,
+            citations=citations,
+        )
 
     return ChatResponse(
         conversation_id=conversation_id,

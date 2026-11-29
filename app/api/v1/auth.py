@@ -4,6 +4,7 @@ from pydantic import BaseModel, EmailStr
 from sqlalchemy.ext.asyncio import AsyncSession
 from app.db.session import get_db
 from app.db.repositories.user_repo import UserRepository
+from app.db.repositories.profile_repo import ProfileRepository
 from app.core.security import verify_password, create_access_token
 from app.api.dependencies import get_current_user
 from app.db.models.user import User
@@ -28,6 +29,7 @@ class TokenResponse(BaseModel):
     token_type: str = "bearer"
     user_id: str
     email: str
+    full_name: Optional[str] = None
     academic_level: str
 
 
@@ -52,11 +54,21 @@ async def register(req: UserRegisterRequest, session: AsyncSession = Depends(get
         full_name=req.full_name,
         academic_level=req.academic_level,
     )
+    # Initialize connected 1:1 UserProfile row in PostgreSQL
+    profile_repo = ProfileRepository(session)
+    await profile_repo.create_or_update(
+        user_id=user.id,
+        preferred_name=req.full_name or req.email.split("@")[0],
+        academic_discipline="Dentistry",
+        current_level=req.academic_level,
+        explanation_style="intuitive_first",
+    )
     token = create_access_token(data={"sub": user.id, "email": user.email})
     return TokenResponse(
         access_token=token,
         user_id=user.id,
         email=user.email,
+        full_name=user.full_name,
         academic_level=user.academic_level,
     )
 
@@ -73,6 +85,7 @@ async def login(req: UserLoginRequest, session: AsyncSession = Depends(get_db)):
         access_token=token,
         user_id=user.id,
         email=user.email,
+        full_name=user.full_name,
         academic_level=user.academic_level,
     )
 

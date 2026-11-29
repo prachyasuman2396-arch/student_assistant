@@ -7,14 +7,22 @@ import { ChatView } from "../chat/ChatView";
 import { AmbientBackground } from "../visual/AmbientBackground";
 import { StudyToolsModal } from "../study/StudyToolsModal";
 import { LibraryModal } from "../documents/LibraryModal";
+import { AuthModal } from "../auth/AuthModal";
+import { ProfileSettingsModal } from "../settings/ProfileSettingsModal";
 import {
   studyApi,
+  AuthUser,
+  StudentProfile,
   ChatMessage,
   ConversationItem,
   StudyDocument,
 } from "@/services/api";
 
 export function AppShell() {
+  const [authUser, setAuthUser] = useState<AuthUser | null>(null);
+  const [userProfile, setUserProfile] = useState<StudentProfile | null>(null);
+  const [isAuthModalOpen, setIsAuthModalOpen] = useState(false);
+  const [isSettingsOpen, setIsSettingsOpen] = useState(false);
   const [conversations, setConversations] = useState<ConversationItem[]>([]);
   const [currentConversationId, setCurrentConversationId] = useState<string | null>(null);
   const [messages, setMessages] = useState<ChatMessage[]>([]);
@@ -34,12 +42,39 @@ export function AppShell() {
     const health = await studyApi.checkHealth();
     setIsBackendOnline(health.status !== "offline");
 
-    const convs = await studyApi.getConversations();
+    if (!studyApi.isAuthenticated()) {
+      return;
+    }
+
+    const me = await studyApi.getMe();
+    if (!me) {
+      setAuthUser(null);
+      return;
+    }
+
+    setAuthUser(me);
+    const [prof, convs] = await Promise.all([
+      studyApi.getProfile(),
+      studyApi.getConversations(),
+    ]);
+    setUserProfile(prof);
     setConversations(convs);
     if (convs.length > 0) {
-      // Auto-load most recent conversation
       selectConversation(convs[0].id);
     }
+  };
+
+  const handleAuthSuccess = async () => {
+    await checkHealthAndInit();
+  };
+
+  const handleLogout = () => {
+    studyApi.logout();
+    setAuthUser(null);
+    setUserProfile(null);
+    setConversations([]);
+    setMessages([]);
+    setCurrentConversationId(null);
   };
 
   const selectConversation = async (id: string) => {
@@ -97,8 +132,10 @@ export function AppShell() {
           onStart: async (data) => {
             if (!currentConversationId && data.conversation_id) {
               setCurrentConversationId(data.conversation_id);
-              const updatedConvs = await studyApi.getConversations();
-              setConversations(updatedConvs);
+              if (authUser) {
+                const updatedConvs = await studyApi.getConversations();
+                setConversations(updatedConvs);
+              }
             }
           },
           onToken: (data) => {
@@ -200,6 +237,10 @@ export function AppShell() {
         onDeleteConversation={handleDeleteConversation}
         onOpenStudyTools={() => setIsStudyModalOpen(true)}
         onOpenLibrary={() => setIsLibraryModalOpen(true)}
+        onOpenSettings={() => setIsSettingsOpen(true)}
+        onOpenAuth={() => setIsAuthModalOpen(true)}
+        authUser={authUser}
+        userProfile={userProfile}
         isOpen={isSidebarOpen}
         onToggleOpen={() => setIsSidebarOpen((prev) => !prev)}
       />
@@ -234,6 +275,21 @@ export function AppShell() {
         onSelectDocumentForChat={(doc) => {
           setComposerText(`What are the key concepts from ${doc.filename}?`);
         }}
+      />
+
+      <ProfileSettingsModal
+        isOpen={isSettingsOpen}
+        onClose={() => setIsSettingsOpen(false)}
+        authUser={authUser}
+        profile={userProfile}
+        onProfileUpdated={(updated) => setUserProfile(updated)}
+        onLogout={handleLogout}
+      />
+
+      <AuthModal
+        isOpen={isAuthModalOpen}
+        onClose={() => setIsAuthModalOpen(false)}
+        onSuccess={handleAuthSuccess}
       />
     </div>
   );

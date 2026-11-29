@@ -13,8 +13,12 @@ Your job is to analyze the student's query and decompose it into an optimal, dep
 
 AVAILABLE WORKERS:
 - "rag": Retrieve excerpts from uploaded textbooks/PDFs using vector similarity. Use when the student explicitly mentions "uploaded document", "textbook", "PDF", "chapter", "lecture notes", or when document_id is provided.
-- "research": Query PubMed, Europe PMC, and biomedical databases for peer-reviewed papers, clinical trials, or systematic reviews. Use when query asks for research, recent papers, trials, or evidence.
-- "tutor": Synthesizes educational explanations, mechanism breakdowns, or compares upstream RAG and research evidence.
+- "research": Query PubMed, Europe PMC, and biomedical databases for peer-reviewed papers, clinical trials, or systematic reviews.
+- "web": Fetch general-web dental association guidelines, FDA/ADA pages, drug labels/package inserts, or recent news.
+    * INCLUDE "web" when query mentions: "latest", "guidelines", "current recommendation", "recent", "FDA", "ADA", "drug label", "package insert", "news", or regulation/licensure.
+    * EXCLUDE "web" for: pure textbook concept explanations (RAG/tutor only), MCQ/flashcard generation, personal study plans.
+    * PARALLEL RULE: For "what's the current evidence on X", run "research" (PubMed trials) AND "web" (ADA/FDA guidelines) in parallel!
+- "tutor": Synthesizes educational explanations, mechanism breakdowns, or compares upstream RAG, PubMed, and Web evidence.
 - "mcq": Generates high-yield multiple-choice examination questions with options, correct answers, and explanations.
 - "flashcard": Generates active-recall question-and-answer study flashcards.
 - "direct_answer": Fast, single-turn answer for simple greetings or trivial questions.
@@ -199,11 +203,66 @@ class PlannerAgent:
         """Deterministic rule-based fallback plan for reliability when LLM plan generation fails."""
         low = query.lower()
         has_doc = bool(document_id) or any(w in low for w in ["document", "pdf", "textbook", "page", "slide"])
-        has_research = any(w in low for w in ["research", "pubmed", "paper", "trial", "study", "guideline"])
+        has_research = any(w in low for w in ["research", "pubmed", "paper", "trial", "study", "current evidence"])
+        has_web = any(
+            w in low
+            for w in [
+                "latest",
+                "guideline",
+                "guidelines",
+                "current recommendation",
+                "recent",
+                "fda",
+                "ada",
+                "drug label",
+                "package insert",
+                "news",
+                "regulation",
+                "licensure",
+                "current evidence",
+            ]
+        )
         has_mcq = any(w in low for w in ["mcq", "quiz", "multiple choice", "test questions"])
         has_flashcard = any(w in low for w in ["flashcard", "card", "active recall", "deck"])
 
         tasks: List[Task] = []
+
+        if has_web and not has_doc and not has_mcq and not has_flashcard:
+            deps: List[str] = []
+            if has_research:
+                tasks.append(Task(
+                    task_id="T1",
+                    worker="research",
+                    description="Search PubMed and scholarly trials",
+                    dependencies=[],
+                    expected_output="PubMed articles",
+                    input_mapping={"query": query},
+                ))
+                deps.append("T1")
+            web_tid = f"T{len(tasks)+1}"
+            tasks.append(Task(
+                task_id=web_tid,
+                worker="web",
+                description="Fetch authoritative dental guidelines and regulatory pages",
+                dependencies=[],
+                expected_output="Validated web evidence cards",
+                input_mapping={"query": query, "sub_queries": [f"{query[:100]} ADA", f"{query[:100]} FDA"]},
+            ))
+            deps.append(web_tid)
+            tasks.append(Task(
+                task_id=f"T{len(tasks)+1}",
+                worker="tutor",
+                description="Synthesize evidence-grounded response",
+                dependencies=deps,
+                expected_output="Synthesized answer",
+                input_mapping={"query": query},
+            ))
+            return ExecutionPlan(
+                objective=f"Guideline & web evidence synthesis: {query[:50]}",
+                is_direct=False,
+                tasks=tasks,
+                final_response_strategy="synthesize",
+            )
 
         if has_doc and has_research:
             tasks.append(Task(

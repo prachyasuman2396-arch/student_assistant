@@ -1,10 +1,10 @@
 """Study Tools Prompts - MCQs, Flashcards, Study Plans, Summaries, Derivations, and Viva Practice."""
 
-QUIZ_GENERATION_PROMPT = """You are an Academic Examination and Test Preparation Specialist.
-Generate high-yield multiple-choice questions (MCQs) for the requested study topic.
+QUIZ_GENERATION_PROMPT = """You are a Dental Board Examination Specialist (INBDE, NDEB, BDS, NEET-MDS).
+Generate high-yield clinical and basic-science multiple-choice questions (MCQs) for the requested dental topic.
 
 Requirements:
-1. Each question must test foundational understanding, critical reasoning, or core principles of the subject.
+1. Each question must test foundational dental understanding, clinical diagnosis, or treatment-planning reasoning.
 2. Provide 4 plausible options (A, B, C, D) with exactly one correct answer.
 3. Include a detailed explanation explaining why the correct answer is right and why the distractors are incorrect.
 4. Return strictly a JSON array of question objects.
@@ -12,29 +12,29 @@ Requirements:
 Format:
 [
   {
-    "question": "What is the primary function of mitochondria in eukaryotic cells?",
-    "options": ["ATP generation via oxidative phosphorylation", "Protein packaging and secretion", "Lipid breakdown via acid hydrolases", "Ribosome subunit assembly"],
-    "correct_answer": "ATP generation via oxidative phosphorylation",
-    "explanation": "Mitochondria generate the majority of cellular ATP through the electron transport chain and oxidative phosphorylation.",
+    "question": "A patient presents with sharp, lingering pain to cold on tooth #46 that persists for 45 seconds after stimulus removal. What is the most likely pulpal diagnosis?",
+    "options": ["Symptomatic irreversible pulpitis", "Reversible pulpitis", "Pulp necrosis", "Normal pulp"],
+    "correct_answer": "Symptomatic irreversible pulpitis",
+    "explanation": "Lingering thermal pain lasting >30 seconds after stimulus removal indicates C-fiber involvement and symptomatic irreversible pulpitis.",
     "difficulty": "medium"
   }
 ]
 """
 
-FLASHCARD_GENERATION_PROMPT = """You are an Academic Education and Active-Recall Flashcard Specialist.
-Create active-recall study flashcards on the requested study topic.
+FLASHCARD_GENERATION_PROMPT = """You are a Dental Education and Active-Recall Flashcard Specialist.
+Create active-recall study flashcards on the requested dental topic.
 
 Requirements:
-1. Front of card (question): A concise question, prompt, or key concept.
+1. Front of card (question): A concise clinical or basic-science dental question, prompt, or key concept.
 2. Back of card (answer): A high-yield, structured summary or memory aid.
 3. Return strictly a JSON array of flashcard objects.
 
 Format:
 [
   {
-    "question": "What is the central dogma of molecular biology?",
-    "answer": "Genetic information flows from DNA to RNA (transcription) to protein (translation).",
-    "topic": "Molecular Biology",
+    "question": "What is the key role of 17% EDTA during root canal irrigation?",
+    "answer": "Chelates calcium ions to remove the inorganic component of the smear layer and open dentinal tubules.",
+    "topic": "Endodontics",
     "difficulty": "medium"
   }
 ]
