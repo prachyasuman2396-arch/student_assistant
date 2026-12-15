@@ -120,27 +120,52 @@ export interface StudentProfile {
 }
 
 class StudyApiClient {
+  // Access token lives in memory only (never localStorage). The long-lived refresh
+  // token is an httpOnly cookie the browser sends to /api/v1/auth/refresh.
   private token: string | null = null;
+  private tokenExpiresAt = 0;
+  private refreshing: Promise<boolean> | null = null;
 
   constructor() {
     if (typeof window !== "undefined") {
-      this.token = localStorage.getItem("student_token");
+      // Clean up the bearer token older versions stored in localStorage.
+      localStorage.removeItem("student_token");
     }
   }
 
   public isAuthenticated(): boolean {
-    return Boolean(this.token);
+    return Boolean(this.token) && Date.now() < this.tokenExpiresAt;
   }
 
-  private setToken(tok: string | null) {
+  private setToken(tok: string | null, expiresInSeconds = 0) {
     this.token = tok;
-    if (typeof window !== "undefined") {
-      if (tok) {
-        localStorage.setItem("student_token", tok);
-      } else {
-        localStorage.removeItem("student_token");
-      }
+    this.tokenExpiresAt = tok ? Date.now() + expiresInSeconds * 1000 : 0;
+  }
+
+  /** Get a fresh access token from the refresh cookie. Concurrent callers share one request. */
+  async refreshSession(): Promise<boolean> {
+    if (!this.refreshing) {
+      this.refreshing = (async () => {
+        try {
+          const res = await fetch(`${API_BASE_URL}/api/v1/auth/refresh`, {
+            method: "POST",
+            credentials: "include",
+          });
+          if (!res.ok) {
+            this.setToken(null);
+            return false;
+          }
+          const data = await res.json();
+          this.setToken(data.access_token, data.expires_in);
+          return true;
+        } catch {
+          return false;
+        } finally {
+          this.refreshing = null;
+        }
+      })();
     }
+    return this.refreshing;
   }
 
   private getHeaders(): HeadersInit {
@@ -156,6 +181,7 @@ class StudyApiClient {
   async login(email: string, password: string): Promise<void> {
     const res = await fetch(`${API_BASE_URL}/api/v1/auth/login`, {
       method: "POST",
+      credentials: "include",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ email, password }),
     });
@@ -164,7 +190,7 @@ class StudyApiClient {
       throw new Error(err.detail || "Invalid email or password.");
     }
     const data = await res.json();
-    this.setToken(data.access_token);
+    this.setToken(data.access_token, data.expires_in);
   }
 
   async register(
@@ -175,6 +201,7 @@ class StudyApiClient {
   ): Promise<void> {
     const res = await fetch(`${API_BASE_URL}/api/v1/auth/register`, {
       method: "POST",
+      credentials: "include",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         email,
@@ -188,14 +215,20 @@ class StudyApiClient {
       throw new Error(err.detail || "Could not create account.");
     }
     const data = await res.json();
-    this.setToken(data.access_token);
+    this.setToken(data.access_token, data.expires_in);
   }
 
-  logout(): void {
+  async logout(): Promise<void> {
     this.setToken(null);
+    try {
+      await fetch(`${API_BASE_URL}/api/v1/auth/logout`, { method: "POST", credentials: "include" });
+    } catch {
+      // Offline: the access token is already gone from memory.
+    }
   }
 
   async getMe(): Promise<AuthUser | null> {
+    await this.ensureSession();
     if (!this.token) return null;
     try {
       const res = await fetch(`${API_BASE_URL}/api/v1/auth/me`, {
@@ -246,7 +279,11 @@ class StudyApiClient {
   /**
    * Return JWT token if logged in, or empty string for guest chat mode.
    */
+  /** Returns a usable access token, refreshing it first if it is missing or about to expire. */
   async ensureSession(): Promise<string> {
+    if (!this.token || Date.now() > this.tokenExpiresAt - 30_000) {
+      await this.refreshSession();
+    }
     return this.token || "";
   }
 

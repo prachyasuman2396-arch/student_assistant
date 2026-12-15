@@ -36,3 +36,9 @@ class UserRepository:
         await self.session.commit()
         await self.session.refresh(user)
         return user
+
+    async def revoke_all_tokens(self, user: User) -> int:
+        """Invalidate every access and refresh token issued to ``user``."""
+        user.token_version = (user.token_version or 0) + 1
+        await self.session.commit()
+        return user.token_version

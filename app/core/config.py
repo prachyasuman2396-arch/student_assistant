@@ -1,4 +1,4 @@
-from typing import List, Union
+from typing import List, Literal, Optional, Union
 from pydantic import field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
@@ -47,6 +47,13 @@ class Settings(BaseSettings):
         return v
 
     @model_validator(mode="after")
+    def _no_wildcard_cors_with_credentials(self) -> "Settings":
+        # The API always allows credentials (refresh cookie), so "*" would let any site use it.
+        if any(o.strip() == "*" for o in self.CORS_ORIGINS):
+            raise ValueError("CORS_ORIGINS must list explicit origins; '*' is not allowed with credentials.")
+        return self
+
+    @model_validator(mode="after")
     def _refuse_insecure_secrets_outside_development(self) -> "Settings":
         if self.ENVIRONMENT.strip().lower() in DEVELOPMENT_ENVIRONMENTS:
             return self
@@ -66,7 +73,11 @@ class Settings(BaseSettings):
     # Security
     JWT_SECRET_KEY: str = "default-insecure-secret-key-change-in-production-12345"
     JWT_ALGORITHM: str = "HS256"
-    ACCESS_TOKEN_EXPIRE_MINUTES: int = 1440  # 24 hours
+    ACCESS_TOKEN_EXPIRE_MINUTES: int = 15  # short-lived; renewed via the refresh cookie
+    REFRESH_TOKEN_EXPIRE_DAYS: int = 14
+    REFRESH_COOKIE_NAME: str = "sa_refresh"
+    REFRESH_COOKIE_SECURE: Optional[bool] = None  # None = Secure everywhere except development
+    REFRESH_COOKIE_SAMESITE: Literal["lax", "strict", "none"] = "strict"  # API and UI must be same-site
 
     # Abuse protection (Redis-backed; see app/core/rate_limit.py)
     REDIS_URL: str = "redis://redis:6379/0"

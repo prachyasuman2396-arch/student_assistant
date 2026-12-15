@@ -42,7 +42,8 @@ export function AppShell() {
     const health = await studyApi.checkHealth();
     setIsBackendOnline(health.status !== "offline");
 
-    if (!studyApi.isAuthenticated()) {
+    // The access token is in memory only; restore it from the refresh cookie on load.
+    if (!(await studyApi.ensureSession())) {
       return;
     }
 
@@ -69,7 +70,7 @@ export function AppShell() {
   };
 
   const handleLogout = () => {
-    studyApi.logout();
+    void studyApi.logout();
     setAuthUser(null);
     setUserProfile(null);
     setConversations([]);

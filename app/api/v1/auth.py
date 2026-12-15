@@ -1,11 +1,17 @@
 from typing import Optional
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Cookie, Depends, HTTPException, Response, status
 from pydantic import BaseModel, EmailStr, field_validator, model_validator
 from sqlalchemy.ext.asyncio import AsyncSession
 from app.db.session import get_db
 from app.db.repositories.user_repo import UserRepository
 from app.db.repositories.profile_repo import ProfileRepository
-from app.core.security import verify_password, create_access_token
+from app.core.security import (
+    REFRESH_TOKEN_TYPE,
+    create_access_token,
+    create_refresh_token,
+    decode_token,
+    verify_password,
+)
 from app.api.dependencies import get_current_user
 from app.db.models.user import User
 from app.core.config import settings
@@ -77,6 +83,7 @@ class UserLoginRequest(BaseModel):
 class TokenResponse(BaseModel):
     access_token: str
     token_type: str = "bearer"
+    expires_in: int = 0  # seconds until access_token expires
     user_id: str
     email: str
     full_name: Optional[str] = None
@@ -91,13 +98,57 @@ class UserProfileResponse(BaseModel):
     is_active: bool
 
 
+REFRESH_COOKIE_PATH = "/api/v1/auth"
+
+
+def _cookie_secure() -> bool:
+    if settings.REFRESH_COOKIE_SECURE is not None:
+        return settings.REFRESH_COOKIE_SECURE
+    return settings.ENVIRONMENT.strip().lower() not in {"development", "dev", "local", "test"}
+
+
+def _issue_session(response: Response, user: User) -> TokenResponse:
+    """Short-lived access token in the body; rotating refresh token in an httpOnly cookie."""
+    version = int(user.token_version or 0)
+    access = create_access_token({"sub": user.id, "ver": version})
+    refresh, _jti, expires_at = create_refresh_token(user.id, version)
+    response.set_cookie(
+        key=settings.REFRESH_COOKIE_NAME,
+        value=refresh,
+        max_age=settings.REFRESH_TOKEN_EXPIRE_DAYS * 86400,
+        expires=expires_at,
+        path=REFRESH_COOKIE_PATH,
+        httponly=True,
+        secure=_cookie_secure(),
+        samesite=settings.REFRESH_COOKIE_SAMESITE,
+    )
+    return TokenResponse(
+        access_token=access,
+        expires_in=settings.ACCESS_TOKEN_EXPIRE_MINUTES * 60,
+        user_id=user.id,
+        email=user.email,
+        full_name=user.full_name,
+        academic_level=user.academic_level,
+    )
+
+
+def _clear_refresh_cookie(response: Response) -> None:
+    response.delete_cookie(
+        settings.REFRESH_COOKIE_NAME,
+        path=REFRESH_COOKIE_PATH,
+        httponly=True,
+        secure=_cookie_secure(),
+        samesite=settings.REFRESH_COOKIE_SAMESITE,
+    )
+
+
 @router.post(
     "/register",
     response_model=TokenResponse,
     status_code=status.HTTP_201_CREATED,
     dependencies=[_auth_ip_limit],
 )
-async def register(req: UserRegisterRequest, session: AsyncSession = Depends(get_db)):
+async def register(req: UserRegisterRequest, response: Response, session: AsyncSession = Depends(get_db)):
     repo = UserRepository(session)
     existing = await repo.get_by_email(req.email)
     if existing:
@@ -118,19 +169,13 @@ async def register(req: UserRegisterRequest, session: AsyncSession = Depends(get
         current_level=req.academic_level,
         explanation_style="intuitive_first",
     )
-    token = create_access_token(data={"sub": user.id, "email": user.email})
-    return TokenResponse(
-        access_token=token,
-        user_id=user.id,
-        email=user.email,
-        full_name=user.full_name,
-        academic_level=user.academic_level,
-    )
+    return _issue_session(response, user)
 
 
 @router.post("/login", response_model=TokenResponse, dependencies=[_auth_ip_limit])
 async def login(
     req: UserLoginRequest,
+    response: Response,
     session: AsyncSession = Depends(get_db),
     store: CounterStore = Depends(get_counter_store),
 ):
@@ -144,14 +189,67 @@ async def login(
         raise HTTPException(status_code=401, detail="Invalid email or password.")
     await clear_login_failures(store, req.email)
 
-    token = create_access_token(data={"sub": user.id, "email": user.email})
-    return TokenResponse(
-        access_token=token,
-        user_id=user.id,
-        email=user.email,
-        full_name=user.full_name,
-        academic_level=user.academic_level,
-    )
+    return _issue_session(response, user)
+
+
+@router.post("/refresh", response_model=TokenResponse, dependencies=[_auth_ip_limit])
+async def refresh_session(
+    response: Response,
+    session: AsyncSession = Depends(get_db),
+    store: CounterStore = Depends(get_counter_store),
+    refresh_cookie: Optional[str] = Cookie(default=None, alias=settings.REFRESH_COOKIE_NAME),
+):
+    """Exchange the refresh cookie for a new access token and a new refresh cookie.
+
+    Each refresh token works once. Presenting one again means it was copied, so every
+    session for that user is revoked.
+    """
+    unauthorized = HTTPException(status_code=401, detail="Please sign in again.")
+    payload = decode_token(refresh_cookie or "", REFRESH_TOKEN_TYPE)
+    if not payload or not payload.get("jti"):
+        _clear_refresh_cookie(response)
+        raise unauthorized
+
+    repo = UserRepository(session)
+    user = await repo.get_by_id(payload["sub"])
+    if not user or not user.is_active or int(payload.get("ver", 0)) != int(user.token_version or 0):
+        _clear_refresh_cookie(response)
+        raise unauthorized
+
+    uses = await store.incr(f"refresh:used:{payload['jti']}", 1, settings.REFRESH_TOKEN_EXPIRE_DAYS * 86400)
+    if uses > 1:
+        await repo.revoke_all_tokens(user)
+        _clear_refresh_cookie(response)
+        raise unauthorized
+
+    return _issue_session(response, user)
+
+
+@router.post("/logout", status_code=status.HTTP_204_NO_CONTENT)
+async def logout(
+    response: Response,
+    store: CounterStore = Depends(get_counter_store),
+    refresh_cookie: Optional[str] = Cookie(default=None, alias=settings.REFRESH_COOKIE_NAME),
+):
+    payload = decode_token(refresh_cookie or "", REFRESH_TOKEN_TYPE)
+    if payload and payload.get("jti"):
+        await store.incr(f"refresh:used:{payload['jti']}", 1, settings.REFRESH_TOKEN_EXPIRE_DAYS * 86400)
+    _clear_refresh_cookie(response)
+    response.status_code = status.HTTP_204_NO_CONTENT
+    return response
+
+
+@router.post("/logout-all", status_code=status.HTTP_204_NO_CONTENT)
+async def logout_everywhere(
+    response: Response,
+    current_user: User = Depends(get_current_user),
+    session: AsyncSession = Depends(get_db),
+):
+    """Revoke every access and refresh token for the current user."""
+    await UserRepository(session).revoke_all_tokens(current_user)
+    _clear_refresh_cookie(response)
+    response.status_code = status.HTTP_204_NO_CONTENT
+    return response
 
 
 @router.get("/me", response_model=UserProfileResponse)

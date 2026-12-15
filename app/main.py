@@ -36,19 +36,14 @@ app = FastAPI(
     lifespan=lifespan,
 )
 
-# CORS Middleware
-origins = (
-    [o.strip() for o in settings.CORS_ORIGINS]
-    if isinstance(settings.CORS_ORIGINS, list)
-    else ["*"]
-)
-
+# CORS: explicit origins only (Settings rejects "*"), credentials for the refresh cookie.
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=origins if origins else ["*"],
+    allow_origins=list(settings.CORS_ORIGINS),
     allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
+    allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
+    allow_headers=["Authorization", "Content-Type", "X-Request-ID"],
+    expose_headers=["X-Request-ID", "Retry-After"],
 )
 
 # Unhandled exceptions are logged and turned into a request-ID-only 500 by
