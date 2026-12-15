@@ -65,15 +65,15 @@ async def test_auth_me_protected_endpoint(test_user):
 
 @pytest.mark.asyncio
 async def test_chat_endpoint_invocation(test_user):
+    from app.graph.runtime import get_runtime
+    from tests.test_streaming import make_runtime
+
     app.dependency_overrides[get_current_user] = lambda: test_user
     app.dependency_overrides[get_chat_user] = lambda: test_user
-    mock_db = AsyncMock()
-    app.dependency_overrides[get_db] = lambda: mock_db
+    app.dependency_overrides[get_db] = lambda: AsyncMock()
+    app.dependency_overrides[get_runtime] = lambda: make_runtime()
 
-    # Mock ConversationRepository
-    with patch("app.api.v1.chat.ConversationRepository") as mock_repo_cls, \
-         patch("app.api.v1.chat.create_dental_graph") as mock_graph_builder:
-        
+    with patch("app.api.v1.chat.ConversationRepository") as mock_repo_cls:
         mock_repo = MagicMock()
         mock_conv = MagicMock()
         mock_conv.id = "conv-123"
@@ -83,30 +83,14 @@ async def test_chat_endpoint_invocation(test_user):
         mock_repo.get_messages = AsyncMock(return_value=[])
         mock_repo_cls.return_value = mock_repo
 
-        mock_compiled_graph = MagicMock()
-        mock_compiled_graph.ainvoke = AsyncMock(
-            return_value={
-                "answer": "Smear layer consists of microcrystalline debris created during canal instrumentation.",
-                "citations": {"documents": [], "research_papers": []},
-                "selected_provider": "groq",
-                "selected_model": "llama-3.3-70b-versatile",
-                "retrieved_chunks": [],
-                "research_sources": [],
-            }
-        )
-        mock_graph_builder.return_value = mock_compiled_graph
-
         transport = ASGITransport(app=app)
         async with AsyncClient(transport=transport, base_url="http://test") as client:
-            payload = {
-                "message": "What is the endodontic smear layer composed of?",
-            }
-            res = await client.post("/api/v1/chat", json=payload)
+            res = await client.post("/api/v1/chat", json={"message": "What is the endodontic smear layer composed of?"})
             assert res.status_code == 200
             data = res.json()
-            assert "Smear layer consists" in data["message"]
-            assert data["provider"] == "groq"
-            assert "conversation_id" in data
+            assert data["message"].startswith("Quantum entanglement")  # the scripted answer
+            assert data["provider"] == "gemini"
+            assert data["conversation_id"] == "conv-123"
 
     app.dependency_overrides.clear()
 

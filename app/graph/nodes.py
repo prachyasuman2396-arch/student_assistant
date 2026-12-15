@@ -12,6 +12,7 @@ from app.graph.state import (
 from app.graph.metrics import GRAPH_METRICS
 from app.graph.routing import MAX_PLAN_REVISIONS
 from app.graph.history import build_history_context
+from app.graph.streaming import emit
 from app.graph.planner import PlannerAgent
 from app.rag.query_analysis import QueryAnalyzer
 from app.graph.validator import PlanValidator
@@ -66,6 +67,30 @@ def turn_reset_update() -> Dict[str, Any]:
         "retry_count": 0,
         "evidence_sufficient": True,
     }
+
+
+_TASK_PROGRESS = {
+    "rag": "Searching your documents",
+    "research": "Searching the research literature",
+    "web": "Searching trusted web sources",
+    "tutor": "Writing the explanation",
+    "direct_answer": "Writing the answer",
+    "mcq": "Creating practice questions",
+    "flashcard": "Creating flashcards",
+}
+
+
+def _emit_task_event(event: Dict[str, Any]) -> None:
+    """Orchestrator task progress -> graph custom stream (SSE ``status`` events)."""
+    label = _TASK_PROGRESS.get(event.get("worker", ""), "Working")
+    done = event.get("event") == "task_finished"
+    emit({
+        "type": "status",
+        "status": event.get("event"),
+        "task_id": event.get("task_id"),
+        "worker": event.get("worker"),
+        "message": f"{label}: done" if done else f"{label}...",
+    })
 
 
 class DentalGraphNodes:
@@ -306,7 +331,7 @@ class DentalGraphNodes:
         }
 
         results = await self.orchestrator.execute_plan(
-            plan, context, deadline_seconds=settings.AGENT_REQUEST_DEADLINE_SECONDS
+            plan, context, deadline_seconds=settings.AGENT_REQUEST_DEADLINE_SECONDS, on_event=_emit_task_event
         )
 
         serialized_results = [r.model_dump() for r in results]

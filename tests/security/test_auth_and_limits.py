@@ -73,15 +73,15 @@ async def test_chat_per_user_rate_limit_runs_before_any_work(client, monkeypatch
         codes = [(await client.post("/api/v1/chat", json={"message": "q"}, headers=bearer())).status_code
                  for _ in range(3)]
     assert codes[2] == 429
-    assert codes[:2] == [500, 500]  # the first two got past the limiter (and hit the stub)
+    # The first two got past the limiter; no graph runtime in unit tests -> 503.
+    assert codes[:2] == [503, 503]
 
 
 async def test_guest_chat_has_tight_ip_limit(client, monkeypatch):
     monkeypatch.setattr(settings, "GUEST_CHAT_ENABLED", True)
     monkeypatch.setattr(settings, "RATE_LIMIT_GUEST_CHAT_PER_HOUR_IP", 1)
-    with patch("app.api.v1.chat.LLMRouter", side_effect=RuntimeError("stub")):
-        first = await client.post("/api/v1/chat", json={"message": "q"})
-        second = await client.post("/api/v1/chat", json={"message": "q"})
+    first = await client.post("/api/v1/chat", json={"message": "q"})  # passes the limiter (503: no runtime)
+    second = await client.post("/api/v1/chat", json={"message": "q"})
     assert first.status_code != 429 and second.status_code == 429
     assert "retry-after" in second.headers
 

@@ -1,23 +1,29 @@
+"""Chat endpoint: every turn, streamed or not, runs the planner -> orchestrator -> aggregator graph.
+
+Streaming maps the graph's stream to SSE:
+  graph node finished (stream_mode "updates")      -> ``status`` event (``node`` = graph node)
+  orchestrator task progress (custom stream)       -> ``status`` event (``task_id``/``worker``)
+  answer tokens from the final writer (custom)     -> ``token`` events
+  aggregator result                                -> ``citation`` then ``message_end``
+``message_end.answer`` is authoritative: the aggregator may append notes or remove
+unverifiable citations after tokens were streamed. The non-streaming path consumes the
+same event sequence, so both return the same answer for the same input.
+"""
 import json
 import time
 import uuid
-from typing import Optional, Dict, Any, List, AsyncGenerator
-from fastapi import APIRouter, Depends, HTTPException
+from typing import Any, AsyncGenerator, Dict, Optional
+
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
 from sqlalchemy.ext.asyncio import AsyncSession
-from app.prompts.fencing import fence, student_context, with_trust_policy
-from app.db.session import get_db
-from app.db.repositories.conversation_repo import ConversationRepository
-from app.db.repositories.profile_repo import ProfileRepository
-from app.db.repositories.memory_repo import MemoryRepository
-from app.db.repositories.episodic_repo import EpisodicRepository
-from app.study.service import StudyService
-from app.graph.checkpoint import get_checkpointer
-from app.core.config import settings
-from fastapi import Request
+from starlette.background import BackgroundTask
+
 from app.api.dependencies import get_chat_user
 from app.core.budget import BudgetExceededError, request_budget
+from app.core.config import settings
+from app.core.logging import logger
 from app.core.rate_limit import (
     CounterStore,
     charge_daily_tokens,
@@ -26,21 +32,24 @@ from app.core.rate_limit import (
     ensure_daily_budget_left,
     get_counter_store,
 )
-from app.db.models.user import User
-from app.llm.router import LLMRouter
-from app.llm.schemas import TaskType, ComplexityLevel, LLMMessage
-from app.research.service import ResearchService
-from app.rag.retriever import HybridRAGRetriever
-from app.prompts.tutor import DENTAL_TUTOR_SYSTEM_PROMPT
-from app.prompts.research import RESEARCH_SYNTHESIS_SYSTEM_PROMPT
-from app.prompts.study import QUIZ_GENERATION_PROMPT, FLASHCARD_GENERATION_PROMPT
-from app.graph.nodes import DentalGraphNodes
-from app.graph.workflow import create_dental_graph
-from app.graph.state import AgentState
-from app.core.logging import logger
 from app.core.request_context import get_request_id, public_error, public_error_detail
+from app.db.models.user import User
+from app.db.repositories.conversation_repo import ConversationRepository
+from app.db.repositories.document_repo import DocumentRepository
+from app.db.session import get_db
+from app.graph.runtime import GraphRuntime, db_scope, get_runtime, new_session, require_runtime
+from app.graph.state import AgentState
 
 router = APIRouter(prefix="/chat", tags=["Chat"])
+
+NODE_STATUS = {
+    "memory_retrieval": "Understanding your question...",
+    "planner": "Planning how to answer...",
+    "plan_validator": "Checking the plan...",
+    "orchestrator": "Gathering what's needed...",
+    "result_aggregator": "Finishing the answer...",
+}
+BUDGET_EXCEEDED_MESSAGE = "This request needed more processing than allowed. Try a narrower question."
 
 
 class ChatRequest(BaseModel):
@@ -61,13 +70,71 @@ class ChatResponse(BaseModel):
     research_sources_count: int = 0
 
 
+async def run_turn(runtime: GraphRuntime, state: AgentState, thread_id: str) -> AsyncGenerator[Dict[str, Any], None]:
+    """Run one turn through the graph, yielding status/token events and finally
+    ``{"type": "final", "state": <this turn's state>}``."""
+    config: Any = {"configurable": {"thread_id": thread_id}}
+    turn_state: Dict[str, Any] = dict(state)
+    answered = False
+    async for mode, chunk in runtime.graph.astream(state, config, stream_mode=["updates", "custom"]):
+        if mode == "custom":
+            if isinstance(chunk, dict) and chunk.get("type") in ("status", "token"):
+                yield chunk
+            continue
+        for node, update in (chunk or {}).items():
+            if node.startswith("__"):
+                continue
+            yield {"type": "status", "status": node, "node": node, "message": NODE_STATUS.get(node, "Working...")}
+            if isinstance(update, dict):
+                turn_state.update(update)
+            if node == "result_aggregator":
+                answered = True
+    if not answered:
+        raise RuntimeError("The graph finished without producing an answer.")
+    yield {"type": "final", "state": turn_state}
+
+
+async def remember_turn(runtime: GraphRuntime, turn_state: Optional[Dict[str, Any]], store: CounterStore, budget_key: str) -> None:
+    """Long-term memory extraction, run after the response has been sent (Phase 2.10)."""
+    if not turn_state or not turn_state.get("user_id"):
+        return
+    try:
+        with request_budget() as budget:
+            try:
+                async with db_scope():
+                    await runtime.nodes.update_memories(turn_state)
+            finally:
+                await charge_daily_tokens(store, budget_key, budget.used)
+    except Exception as e:  # never affects the answer the student already has
+        logger.warning(f"Background memory update failed request_id={get_request_id()}: {e!r}")
+
+
+async def _save_assistant_message(conversation_id: str, turn_state: Dict[str, Any], latency_ms: float) -> None:
+    async with db_scope():
+        await ConversationRepository(new_session()).add_message(
+            conversation_id=conversation_id,
+            role="assistant",
+            content=turn_state.get("final_answer", ""),
+            provider=turn_state.get("selected_provider"),
+            model=turn_state.get("selected_model"),
+            latency_ms=latency_ms,
+            citations=turn_state.get("citations", {}),
+        )
+
+
+def _sse(event: str, payload: Dict[str, Any]) -> str:
+    return f"event: {event}\ndata: {json.dumps({'type': event, **payload})}\n\n"
+
+
 @router.post("", response_model=ChatResponse)
 async def chat_endpoint(
     req: ChatRequest,
     request: Request,
+    background_tasks: BackgroundTasks,
     current_user: Optional[User] = Depends(get_chat_user),
     session: AsyncSession = Depends(get_db),
     store: CounterStore = Depends(get_counter_store),
+    runtime_or_none: Optional[GraphRuntime] = Depends(get_runtime),
 ):
     start_time = time.perf_counter()
     ip = client_ip(request)
@@ -79,11 +146,18 @@ async def chat_endpoint(
         await check_limit(store, f"rl:chat:guest:{ip}", settings.RATE_LIMIT_GUEST_CHAT_PER_HOUR_IP, 3600)
         budget_key = f"guest:{ip}"
     await ensure_daily_budget_left(store, budget_key)
-    conv_repo = ConversationRepository(session)
+    runtime = require_runtime(runtime_or_none)
     is_authenticated = current_user is not None
     user_id = current_user.id if current_user else ""
 
-    # 1. Resolve or create conversation (DB-persisted for logged-in users, ephemeral for guests)
+    # The document must belong to the caller; the planner never chooses one (Phase 2.8).
+    if req.document_id:
+        owned = is_authenticated and await DocumentRepository(session).get_by_id(req.document_id, user_id)
+        if not owned:
+            raise HTTPException(status_code=404, detail="Document not found or access denied.")
+
+    # Resolve or create the conversation (DB-persisted for logged-in users, ephemeral for guests).
+    conv_repo = ConversationRepository(session)
     if is_authenticated:
         if req.conversation_id:
             conv = await conv_repo.get_by_id(req.conversation_id, user_id)
@@ -91,390 +165,107 @@ async def chat_endpoint(
                 raise HTTPException(status_code=404, detail="Conversation not found or access denied.")
             conversation_id = conv.id
         else:
-            initial_title = req.message[:50].strip() or "Study Session"
-            conv = await conv_repo.create(user_id=user_id, title=initial_title)
+            conv = await conv_repo.create(user_id=user_id, title=req.message[:50].strip() or "Study Session")
             conversation_id = conv.id
-
-        # 2. Persist user message
-        await conv_repo.add_message(
-            conversation_id=conversation_id,
-            role="user",
-            content=req.message,
-        )
-
-        # 3. Fetch recent conversation history
+        await conv_repo.add_message(conversation_id=conversation_id, role="user", content=req.message)
         history = await conv_repo.get_messages(conversation_id, user_id)
         history_messages = [{"role": m.role, "content": m.content} for m in history]
+        if not history_messages or history_messages[-1].get("content") != req.message:
+            history_messages.append({"role": "user", "content": req.message})
+        # Namespaced by user, so a conversation id alone never reaches someone else's thread.
+        thread_id = f"user:{user_id}:{conversation_id}"
     else:
-        conversation_id = req.conversation_id or f"guest-{uuid.uuid4()}"
+        provided = req.conversation_id or ""
+        conversation_id = provided if provided.startswith("guest-") else f"guest-{uuid.uuid4()}"
         history_messages = [{"role": "user", "content": req.message}]
+        thread_id = f"guest:{conversation_id}"
 
-    # 4. Construct tools & nodes
-    router_instance = LLMRouter()
-    research_svc = ResearchService()
-    retriever_factory = lambda: HybridRAGRetriever(session=session)
-    profile_repo_factory = lambda: ProfileRepository(session)
-    memory_repo_factory = lambda: MemoryRepository(session)
-    episodic_repo_factory = lambda: EpisodicRepository(session)
-    study_service_factory = lambda: StudyService(session, router=router_instance)
-
-    nodes = DentalGraphNodes(
-        router=router_instance,
-        research_service=research_svc,
-        retriever_factory=retriever_factory,
-        profile_repo_factory=profile_repo_factory,
-        memory_repo_factory=memory_repo_factory,
-        episodic_repo_factory=episodic_repo_factory,
-        study_service_factory=study_service_factory,
-    )
-
-    # 5. Handle True Real-Time SSE Streaming if requested
-    if req.stream:
-        async def event_generator() -> AsyncGenerator[str, None]:
-            with request_budget() as budget:
-                try:
-                    async for chunk in _event_generator():
-                        yield chunk
-                finally:
-                    await charge_daily_tokens(store, budget_key, budget.used)
-
-        async def _event_generator() -> AsyncGenerator[str, None]:
-            full_answer_parts: List[str] = []
-            selected_provider = "groq"
-            selected_model = "unknown"
-            citations_meta: Dict[str, List[Dict[str, Any]]] = {
-                "documents": [],
-                "research_papers": [],
-            }
-
-            try:
-                # 5a. message_start event
-                start_payload = json.dumps({
-                    "type": "message_start",
-                    "conversation_id": conversation_id,
-                })
-                yield f"event: message_start\ndata: {start_payload}\n\n"
-
-                # 5b. status event: context loading
-                yield f"event: status\ndata: {json.dumps({'type': 'status', 'status': 'loading_context', 'message': 'Loading study profile and context...'})}\n\n"
-
-                profile_data: Dict[str, Any] = {}
-                memories_data: List[Dict[str, Any]] = []
-                if is_authenticated:
-                    p_repo = ProfileRepository(session)
-                    m_repo = MemoryRepository(session)
-
-                    try:
-                        p_obj = await p_repo.get_by_user_id(user_id)
-                        if p_obj and hasattr(p_obj, "preferred_name") and not hasattr(p_obj.preferred_name, "__await__"):
-                            profile_data = {
-                                "preferred_name": p_obj.preferred_name,
-                                "academic_discipline": p_obj.academic_discipline,
-                                "current_level": p_obj.current_level,
-                                "explanation_style": p_obj.explanation_style,
-                                "learning_goals": p_obj.learning_goals or [],
-                            }
-                    except Exception as pe:
-                        logger.debug(f"Could not load user profile in streaming: {pe}")
-
-                    try:
-                        memories_objs = await m_repo.search_memories(
-                            user_id=user_id, query=req.message, limit=5
-                        )
-                        if isinstance(memories_objs, list):
-                            memories_data = [
-                                {
-                                    "topic": getattr(m, "topic", ""),
-                                    "content": getattr(m, "content", ""),
-                                    "memory_type": getattr(m, "memory_type", ""),
-                                }
-                                for m in memories_objs
-                                if hasattr(m, "content") and not hasattr(getattr(m, "content"), "__await__")
-                            ]
-                    except Exception as me:
-                        logger.debug(f"Could not search memories in streaming: {me}")
-
-                # 5c. status event: classification
-                yield f"event: status\ndata: {json.dumps({'type': 'status', 'status': 'classifying', 'message': 'Analyzing query intent and complexity...'})}\n\n"
-
-                state: AgentState = {
-                    "messages": history_messages,
-                    "user_id": user_id,
-                    "conversation_id": conversation_id,
-                    "document_id": req.document_id,
-                    "profile": profile_data,
-                    "long_term_memories": memories_data,
-                    "retry_count": 0,
-                    "citations": {},
-                    "retrieved_chunks": [],
-                    "research_sources": [],
-                }
-
-                classification = await nodes.classify_query(state)
-                intent = classification.get("intent", "tutor")
-                complexity_str = classification.get("task_complexity", "low")
-                complexity = (
-                    ComplexityLevel.HIGH
-                    if complexity_str == "high"
-                    else (
-                        ComplexityLevel.MEDIUM
-                        if complexity_str == "medium"
-                        else ComplexityLevel.LOW
-                    )
-                )
-                search_query = classification.get("search_query") or req.message
-                state["intent"] = intent
-                state["task_complexity"] = complexity_str
-                state["search_query"] = search_query
-
-                # 5d. Retrieve evidence if needed
-                chunks = []
-                sources = []
-                if intent == "document_retrieval":
-                    yield f"event: status\ndata: {json.dumps({'type': 'status', 'status': 'retrieving', 'message': 'Searching uploaded course materials...'})}\n\n"
-                    doc_res = await nodes.document_retrieval(state)
-                    chunks = doc_res.get("retrieved_chunks", [])
-                    state["retrieved_chunks"] = chunks
-                elif intent == "web_research":
-                    yield f"event: status\ndata: {json.dumps({'type': 'status', 'status': 'searching', 'message': 'Searching scholarly databases...'})}\n\n"
-                    web_res = await nodes.web_research(state)
-                    sources = web_res.get("research_sources", [])
-                    state["research_sources"] = sources
-                elif intent == "hybrid_retrieval":
-                    yield f"event: status\ndata: {json.dumps({'type': 'status', 'status': 'hybrid_search', 'message': 'Searching documents and research databases...'})}\n\n"
-                    hybrid_res = await nodes.hybrid_retrieval(state)
-                    chunks = hybrid_res.get("retrieved_chunks", [])
-                    sources = hybrid_res.get("research_sources", [])
-                    state["retrieved_chunks"] = chunks
-                    state["research_sources"] = sources
-
-                # 5e. Format citations
-                if chunks:
-                    for c in chunks:
-                        citations_meta["documents"].append({
-                            "filename": c.get("filename"),
-                            "page_number": c.get("page_number"),
-                            "chunk_id": c.get("chunk_id"),
-                            "similarity_score": c.get("similarity_score"),
-                        })
-                if sources:
-                    for s in sources:
-                        citations_meta["research_papers"].append({
-                            "title": s.get("title"),
-                            "authors": s.get("authors"),
-                            "journal": s.get("journal"),
-                            "pub_date": s.get("publication_date"),
-                            "pmid": s.get("pmid"),
-                            "doi": s.get("doi"),
-                            "url": s.get("url"),
-                            "evidence_level": s.get("evidence_level"),
-                        })
-
-                if citations_meta["documents"] or citations_meta["research_papers"]:
-                    yield f"event: citation\ndata: {json.dumps({'type': 'citation', 'citations': citations_meta})}\n\n"
-
-                # 5f. Build LLM prompt messages
-                if intent in ("document_retrieval", "web_research", "hybrid_retrieval"):
-                    task_type = TaskType.RESEARCH_SYNTHESIS
-                    evidence_lines = []
-                    if chunks:
-                        evidence_lines.append("Document excerpts (cite as [filename, p.N]):")
-                        for c in chunks:
-                            evidence_lines.append(fence(
-                                "document_excerpt", c.get("content", ""),
-                                source=f"{c.get('filename')}, p.{c.get('page_number')}",
-                            ))
-                    if sources:
-                        evidence_lines.append("Research papers:")
-                        for s in sources:
-                            evidence_lines.append(fence(
-                                "paper",
-                                f"Title: {s.get('title')}\nAuthors: {s.get('authors')}\n"
-                                f"Journal: {s.get('journal')} ({s.get('publication_date')})\n"
-                                f"Abstract: {s.get('abstract') or 'No abstract available.'}",
-                                source=str(s.get("pmid") or s.get("doi") or s.get("url") or ""),
-                            ))
-                    evidence_text = "\n".join(evidence_lines)
-                    prompt_msgs = [
-                        LLMMessage(role="system", content=with_trust_policy(RESEARCH_SYNTHESIS_SYSTEM_PROMPT)),
-                        LLMMessage(
-                            role="user",
-                            content=(
-                                f"Student Question: {req.message}\n\n"
-                                f"EVIDENCE DOSSIER:\n{evidence_text}\n\n"
-                                f"Please provide an accurate, step-by-step educational answer strictly supported by the evidence above."
-                            ),
-                        ),
-                    ]
-                    context_len = len(evidence_text)
-                    temp = 0.4
-                elif intent == "study_tools":
-                    task_type = TaskType.STUDY_GENERATION
-                    is_quiz = any(
-                        w in req.message.lower()
-                        for w in ["quiz", "mcq", "multiple choice", "test"]
-                    )
-                    system_prompt = (
-                        QUIZ_GENERATION_PROMPT if is_quiz else FLASHCARD_GENERATION_PROMPT
-                    )
-                    prompt_msgs = [
-                        LLMMessage(role="system", content=with_trust_policy(system_prompt)),
-                        LLMMessage(role="user", content=f"Topic or Request: {req.message}"),
-                    ]
-                    context_len = 0
-                    temp = 0.4
-                else:  # tutor
-                    task_type = TaskType.TUTOR
-                    # Profile and memories are student-authored: a low-trust block in the
-                    # user turn, never the system prompt.
-                    context_block = student_context(profile_data, memories_data[:4], [])
-                    prompt_msgs = [LLMMessage(role="system", content=with_trust_policy(DENTAL_TUTOR_SYSTEM_PROMPT))]
-                    recent = [dict(m) for m in history_messages[-6:]]
-                    if context_block and recent and recent[-1].get("role") == "user":
-                        recent[-1]["content"] = f"{context_block}\n\n{recent[-1].get('content', '')}"
-                    for m in recent:
-                        prompt_msgs.append(
-                            LLMMessage(role=m.get("role", "user"), content=m.get("content", ""))
-                        )
-                    context_len = 0
-                    temp = 0.6
-
-                yield f"event: status\ndata: {json.dumps({'type': 'status', 'status': 'generating', 'message': 'Generating response...'})}\n\n"
-
-                # 5g. Live LLM token streaming
-                async for chunk in router_instance.stream_with_fallback(
-                    task_type=task_type,
-                    messages=prompt_msgs,
-                    complexity=complexity,
-                    context_length=context_len,
-                    temperature=temp,
-                ):
-                    tok = chunk.get("token", "")
-                    full_answer_parts.append(tok)
-                    selected_provider = chunk.get("provider", selected_provider)
-                    selected_model = chunk.get("model", selected_model)
-                    token_payload = json.dumps({
-                        "type": "token",
-                        "token": tok,
-                        "provider": selected_provider,
-                        "model": selected_model,
-                    })
-                    yield f"event: token\ndata: {token_payload}\n\n"
-
-                full_answer = "".join(full_answer_parts)
-                if intent in ("document_retrieval", "web_research", "hybrid_retrieval"):
-                    if not chunks and not sources:
-                        full_answer = (
-                            "**Evidence Limitation Notice:**\n"
-                            "No relevant passages were found in your uploaded documents or peer-reviewed queries for this specific search.\n\n"
-                            + full_answer
-                        )
-
-                latency_ms = (time.perf_counter() - start_time) * 1000.0
-
-                # 5h. Persist assistant response & update memory for logged-in users
-                if is_authenticated:
-                    await conv_repo.add_message(
-                        conversation_id=conversation_id,
-                        role="assistant",
-                        content=full_answer,
-                        provider=selected_provider,
-                        model=selected_model,
-                        latency_ms=latency_ms,
-                        citations=citations_meta,
-                    )
-
-                    # 5i. Trigger long-term memory extraction hook
-                    state["answer"] = full_answer
-                    await nodes.save_turn(state)
-
-                # 5j. message_end event
-                end_payload = json.dumps({
-                    "type": "message_end",
-                    "conversation_id": conversation_id,
-                    "answer": full_answer,
-                    "provider": selected_provider,
-                    "model": selected_model,
-                    "latency_ms": round(latency_ms, 2),
-                    "citations": citations_meta,
-                })
-                yield f"event: message_end\ndata: {end_payload}\n\n"
-
-            except Exception as e:
-                logger.error(f"Streaming error in chat endpoint request_id={get_request_id()}: {e!r}", exc_info=True)
-                err = public_error()
-                yield f"event: error\ndata: {json.dumps({'type': 'error', 'error': err['detail'], 'request_id': err['request_id']})}\n\n"
-
-        return StreamingResponse(
-            event_generator(),
-            media_type="text/event-stream",
-            headers={
-                "Cache-Control": "no-cache",
-                "Connection": "keep-alive",
-                "X-Accel-Buffering": "no",
-            },
-        )
-
-    # 6. Non-streaming LangGraph workflow with thread-based checkpointing
-    checkpointer = await get_checkpointer(settings.DATABASE_URL)
-    workflow = create_dental_graph(nodes, checkpointer=checkpointer)
-    thread_config = {"configurable": {"thread_id": conversation_id}}
-
-    initial_state: AgentState = {
+    state: AgentState = {
         "messages": history_messages,
         "user_id": user_id,
         "conversation_id": conversation_id,
+        "turn_id": str(uuid.uuid4()),
         "document_id": req.document_id,
         "academic_level": current_user.academic_level if current_user else "BDS",
-        "retry_count": 0,
-        "retrieved_chunks": [],
-        "research_sources": [],
-        "citations": {},
     }
+    turn: Dict[str, Any] = {}  # filled when the graph finishes; read by the background task
 
+    async def finish(turn_state: Dict[str, Any]) -> float:
+        latency_ms = (time.perf_counter() - start_time) * 1000.0
+        turn["state"] = turn_state
+        if is_authenticated:
+            await _save_assistant_message(conversation_id, turn_state, latency_ms)
+        return latency_ms
+
+    if req.stream:
+        async def events() -> AsyncGenerator[str, None]:
+            yield _sse("message_start", {"conversation_id": conversation_id})
+            try:
+                final: Dict[str, Any] = {}
+                with request_budget() as budget:
+                    try:
+                        async with db_scope():
+                            async for ev in run_turn(runtime, state, thread_id):
+                                if ev["type"] == "final":
+                                    final = ev["state"]
+                                elif ev["type"] == "token":
+                                    yield _sse("token", {k: ev.get(k) for k in ("token", "provider", "model")})
+                                else:
+                                    yield _sse("status", {k: v for k, v in ev.items() if k != "type"})
+                    finally:
+                        await charge_daily_tokens(store, budget_key, budget.used)
+                latency_ms = await finish(final)
+                yield _sse("citation", {"citations": final.get("citations", {})})
+                yield _sse("message_end", {
+                    "conversation_id": conversation_id,
+                    "answer": final.get("final_answer", ""),
+                    "provider": final.get("selected_provider"),
+                    "model": final.get("selected_model"),
+                    "latency_ms": round(latency_ms, 2),
+                    "citations": final.get("citations", {}),
+                })
+            except BudgetExceededError:
+                yield _sse("error", {"error": BUDGET_EXCEEDED_MESSAGE, "request_id": get_request_id()})
+            except Exception as e:
+                logger.error(f"Streaming chat failed request_id={get_request_id()}: {e!r}", exc_info=True)
+                err = public_error()
+                yield _sse("error", {"error": err["detail"], "request_id": err["request_id"]})
+
+        async def after_stream() -> None:
+            await remember_turn(runtime, turn.get("state"), store, budget_key)
+
+        return StreamingResponse(
+            events(),
+            media_type="text/event-stream",
+            headers={"Cache-Control": "no-cache", "Connection": "keep-alive", "X-Accel-Buffering": "no"},
+            background=BackgroundTask(after_stream),
+        )
+
+    final_state: Dict[str, Any] = {}
     try:
         with request_budget() as budget:
             try:
-                final_state = await workflow.ainvoke(initial_state, config=thread_config)
+                async with db_scope():
+                    async for ev in run_turn(runtime, state, thread_id):
+                        if ev["type"] == "final":
+                            final_state = ev["state"]
             finally:
                 await charge_daily_tokens(store, budget_key, budget.used)
     except BudgetExceededError:
-        raise HTTPException(
-            status_code=429,
-            detail="This request needed more processing than allowed. Try a narrower question.",
-        )
+        raise HTTPException(status_code=429, detail=BUDGET_EXCEEDED_MESSAGE)
     except Exception as e:
         logger.error(f"Graph execution failed request_id={get_request_id()}: {e!r}", exc_info=True)
         raise HTTPException(status_code=500, detail=public_error_detail())
 
-    answer = final_state.get("answer", "No response generated.")
-    citations = final_state.get("citations", {})
-    provider = final_state.get("selected_provider")
-    model = final_state.get("selected_model")
-    chunks = final_state.get("retrieved_chunks", [])
-    sources = final_state.get("research_sources", [])
-
-    latency_ms = (time.perf_counter() - start_time) * 1000.0
-
-    # Persist assistant turn for authenticated users
-    if is_authenticated:
-        await conv_repo.add_message(
-            conversation_id=conversation_id,
-            role="assistant",
-            content=answer,
-            provider=provider,
-            model=model,
-            latency_ms=latency_ms,
-            citations=citations,
-        )
-
+    latency_ms = await finish(final_state)
+    background_tasks.add_task(remember_turn, runtime, final_state, store, budget_key)
     return ChatResponse(
         conversation_id=conversation_id,
-        message=answer,
-        provider=provider,
-        model=model,
+        message=final_state.get("final_answer", ""),
+        provider=final_state.get("selected_provider"),
+        model=final_state.get("selected_model"),
         latency_ms=round(latency_ms, 2),
-        citations=citations,
-        retrieved_chunks_count=len(chunks),
-        research_sources_count=len(sources),
+        citations=final_state.get("citations", {}),
+        retrieved_chunks_count=len(final_state.get("retrieved_chunks") or []),
+        research_sources_count=len(final_state.get("research_sources") or []),
     )
