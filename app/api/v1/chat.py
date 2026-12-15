@@ -2,7 +2,7 @@ import json
 import time
 import uuid
 from typing import Optional, Dict, Any, List, AsyncGenerator
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -14,14 +14,12 @@ from app.db.repositories.episodic_repo import EpisodicRepository
 from app.study.service import StudyService
 from app.graph.checkpoint import get_checkpointer
 from app.core.config import settings
-from app.api.dependencies import get_current_user, get_optional_current_user
+from app.api.dependencies import get_optional_current_user
 from app.db.models.user import User
 from app.llm.router import LLMRouter
 from app.llm.schemas import TaskType, ComplexityLevel, LLMMessage
 from app.research.service import ResearchService
 from app.rag.retriever import HybridRAGRetriever
-from app.rag.hybrid import HybridRetriever
-from app.rag.vector_store import PgVectorRetriever
 from app.prompts.tutor import DENTAL_TUTOR_SYSTEM_PROMPT
 from app.prompts.research import RESEARCH_SYNTHESIS_SYSTEM_PROMPT
 from app.prompts.study import QUIZ_GENERATION_PROMPT, FLASHCARD_GENERATION_PROMPT

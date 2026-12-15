@@ -1,8 +1,6 @@
 import asyncio
-import time
 from typing import Any, Dict, List, Optional, Sequence, Tuple
-from pydantic import BaseModel, Field
-from sqlalchemy import and_, func, select, text
+from sqlalchemy import and_, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import settings

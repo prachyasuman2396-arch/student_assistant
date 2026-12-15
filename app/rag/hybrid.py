@@ -2,7 +2,7 @@ import re
 import time
 import asyncio
 import hashlib
-from typing import List, Optional, Dict, Any, Tuple
+from typing import List, Optional, Dict, Tuple
 from collections import OrderedDict
 from pydantic import BaseModel
 from sqlalchemy.ext.asyncio import AsyncSession

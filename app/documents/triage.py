@@ -1,4 +1,4 @@
-from typing import List, Dict, Any, Literal, Optional, Tuple
+from typing import List, Dict, Any, Literal, Tuple
 import pymupdf
 from pydantic import BaseModel, Field
 from app.core.config import settings

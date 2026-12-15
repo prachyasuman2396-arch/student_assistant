@@ -4,7 +4,7 @@ import re
 import time
 import uuid
 from datetime import datetime, timedelta, timezone
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Dict, List, Optional, Tuple
 from sqlalchemy import and_, delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -17,8 +17,6 @@ from app.db.models.memory.procedural import (
     ArchivedProceduralMemory,
     ProceduralMemory,
     ProceduralMemoryEmbedding,
-    ProceduralMemoryInvocation,
-    ProceduralMemoryStep,
 )
 from app.db.models.memory.semantic import (
     ArchivedSemanticMemory,

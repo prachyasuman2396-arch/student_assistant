@@ -1,5 +1,5 @@
 import time
-from typing import Dict, Any, Optional, List
+from typing import Dict, Any, List
 from app.graph.workers.base import BaseWorker
 from app.graph.state import Task, TaskResult, TaskStatus
 from app.llm.router import LLMRouter
@@ -102,7 +102,7 @@ class TutorWorker(BaseWorker):
                 f"Student Question: {query}\n\n"
                 f"TASK GOAL: {task.description}\n\n"
                 f"EVIDENCE DOSSIER:\n" + "\n\n".join(evidence_sections) + web_fence_note + "\n\n"
-                f"Provide a comprehensive, pedagogical, evidence-grounded answer based strictly on the above dossier."
+                "Provide a comprehensive, pedagogical, evidence-grounded answer based strictly on the above dossier."
             )
         else:
             prompt_content = f"Student Question: {query}\n\nTASK GOAL: {task.description}"

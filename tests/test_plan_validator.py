@@ -1,6 +1,5 @@
-import pytest
 from app.graph.validator import PlanValidator
-from app.graph.state import ExecutionPlan, Task, TaskStatus
+from app.graph.state import ExecutionPlan, Task
 
 
 def test_validator_valid_dag_plan():

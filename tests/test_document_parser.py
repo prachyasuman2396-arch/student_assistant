@@ -1,7 +1,6 @@
 import os
 import tempfile
 import pymupdf
-import pytest
 from app.documents.parser import PDFParser
 from app.rag.splitter import RecursiveTextSplitter
 

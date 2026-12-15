@@ -1,6 +1,5 @@
 import logging
 import sys
-from typing import Any, Dict
 
 
 class SafeLogFilter(logging.Filter):

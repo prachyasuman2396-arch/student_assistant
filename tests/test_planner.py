@@ -1,7 +1,6 @@
 import pytest
-from unittest.mock import AsyncMock, MagicMock
+from unittest.mock import AsyncMock
 from app.graph.planner import PlannerAgent
-from app.graph.state import ExecutionPlan, Task, TaskStatus
 from app.llm.schemas import LLMResponse, ProviderName
 
 

@@ -1,6 +1,6 @@
 import abc
-from typing import Dict, Any, Optional
-from app.graph.state import Task, TaskResult, TaskStatus
+from typing import Dict, Any
+from app.graph.state import Task, TaskResult
 
 
 class BaseWorker(abc.ABC):

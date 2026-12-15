@@ -1,9 +1,6 @@
 import pytest
 from unittest.mock import AsyncMock, MagicMock
 from app.memory.service import MemoryService
-from app.db.models.episodic_memory import EpisodicMemory
-from app.db.models.memory import LongTermMemory
-from app.db.models.profile import UserProfile
 from app.llm.schemas import LLMResponse, ProviderName
 
 

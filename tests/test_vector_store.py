@@ -1,6 +1,6 @@
 import pytest
 from unittest.mock import AsyncMock, MagicMock
-from app.rag.vector_store import PgVectorRetriever, RetrievedChunk
+from app.rag.vector_store import PgVectorRetriever
 from app.rag.embeddings import BaseEmbeddingProvider
 
 

@@ -2,7 +2,6 @@ from typing import Optional, List, Dict, Any
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select
 from app.db.models.profile import UserProfile
-from app.core.logging import logger
 
 
 class ProfileRepository:

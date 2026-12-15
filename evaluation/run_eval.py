@@ -1,9 +1,7 @@
 import argparse
 import asyncio
 import json
-import os
 import re
-from pathlib import Path
 from typing import Any, Dict, List
 
 from app.core.observability import configure_observability, get_langsmith_client
@@ -45,7 +43,7 @@ async def run_evaluation(dataset_path: str, offline_mock: bool = True) -> Dict[s
         if offline_mock:
             # Deterministic grounded synthetic response for CI verification
             answer = (
-                f"Based on retrieved textbook evidence [Endodontics Textbook, p.142, text]: "
+                "Based on retrieved textbook evidence [Endodontics Textbook, p.142, text]: "
                 + ", ".join(kws)
                 + f". This directly addresses: {q}"
             )

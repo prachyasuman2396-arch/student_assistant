@@ -1,5 +1,5 @@
 import pytest
-from unittest.mock import AsyncMock, MagicMock
+from unittest.mock import AsyncMock
 from app.study.service import StudyService
 from app.llm.schemas import LLMResponse, ProviderName
 

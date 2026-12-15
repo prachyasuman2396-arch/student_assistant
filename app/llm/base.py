@@ -1,8 +1,6 @@
 import abc
-import time
 from typing import List, Optional
 from app.llm.schemas import LLMMessage, LLMResponse, ProviderName
-from app.core.logging import logger
 
 
 class BaseLLMClient(abc.ABC):

@@ -1,6 +1,5 @@
 from typing import Dict, Any, List, Optional
 from app.graph.state import TaskResult, TaskStatus, ExecutionPlan
-from app.core.logging import logger
 
 
 class ResultAggregator:

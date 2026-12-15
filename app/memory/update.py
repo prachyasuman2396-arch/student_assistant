@@ -1,10 +1,8 @@
 import uuid
-from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import settings
-from app.core.logging import logger
 from app.core.observability import traceable
 from app.db.models.memory.episodic import EpisodicEvent, EpisodicEventEmbedding
 from app.db.models.memory.procedural import ProceduralMemoryInvocation

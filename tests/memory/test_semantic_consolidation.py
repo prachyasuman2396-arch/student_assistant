@@ -5,7 +5,7 @@ from unittest.mock import AsyncMock, MagicMock
 import pytest
 
 from app.db.models.memory.episodic import EpisodicEvent
-from app.db.models.memory.semantic import SemanticMemory, SemanticMemoryEmbedding
+from app.db.models.memory.semantic import SemanticMemory
 from app.llm.schemas import LLMResponse, ProviderName
 from app.memory.consolidation.jobs import (
     compute_decayed_confidence,

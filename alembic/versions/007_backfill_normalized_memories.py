@@ -6,7 +6,6 @@ Create Date: 2026-11-26 01:20:00.000000
 
 """
 from alembic import op
-import sqlalchemy as sa
 
 # revision identifiers, used by Alembic.
 revision = '007_backfill_normalized_memories'

@@ -1,5 +1,4 @@
 import re
-import math
 from typing import List, Optional, Tuple
 from app.rag.vector_store import RetrievedChunk
 from app.core.logging import logger

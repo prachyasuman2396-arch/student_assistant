@@ -1,7 +1,7 @@
 import os
 import uuid
 import aiofiles
-from typing import List, Optional
+from typing import List
 from fastapi import UploadFile, HTTPException
 from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.config import settings

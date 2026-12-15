@@ -1,7 +1,6 @@
 import json
 import re
-import time
-from typing import Dict, Any, List, Optional, Callable
+from typing import Dict, Any, Optional, Callable
 from app.graph.state import (
     AgentState,
     ExecutionPlan,
@@ -26,10 +25,8 @@ from app.research.web import WebWorker
 from app.memory.service import MemoryService
 from app.llm.router import LLMRouter
 from app.llm.schemas import TaskType, ComplexityLevel, LLMMessage
-from app.prompts.tutor import DENTAL_TUTOR_SYSTEM_PROMPT
 from app.prompts.classifier import CLASSIFICATION_SYSTEM_PROMPT
 from app.prompts.research import RESEARCH_SYNTHESIS_SYSTEM_PROMPT
-from app.prompts.study import QUIZ_GENERATION_PROMPT, FLASHCARD_GENERATION_PROMPT
 from app.research.service import ResearchService
 from app.core.logging import logger
 

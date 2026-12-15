@@ -1,6 +1,6 @@
 import pytest
 import json
-from unittest.mock import AsyncMock, patch, MagicMock
+from unittest.mock import AsyncMock, patch
 from httpx import AsyncClient, ASGITransport
 from app.main import app
 from app.api.dependencies import get_current_user, get_db
@@ -8,7 +8,6 @@ from app.db.models.user import User
 from app.db.models.conversation import Conversation
 from app.db.repositories.conversation_repo import ConversationRepository
 from app.llm.router import LLMRouter
-from app.llm.schemas import ProviderName
 
 
 @pytest.fixture

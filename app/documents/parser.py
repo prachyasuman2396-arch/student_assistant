@@ -1,7 +1,7 @@
 import os
 import re
 import hashlib
-from typing import List, Dict, Any, Optional, Tuple
+from typing import List, Dict, Any, Optional
 import pymupdf
 from pydantic import BaseModel
 from app.core.logging import logger

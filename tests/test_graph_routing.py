@@ -1,12 +1,9 @@
 import pytest
-from unittest.mock import AsyncMock, MagicMock
+from unittest.mock import AsyncMock
 from app.graph.state import AgentState
 from app.graph.nodes import DentalGraphNodes
-from app.graph.routing import route_by_intent
 from app.graph.workflow import create_dental_graph
 from app.llm.schemas import LLMResponse, ProviderName
-from app.research.schemas import ResearchArticle, EvidenceLevel
-from app.rag.vector_store import RetrievedChunk
 
 
 @pytest.mark.asyncio

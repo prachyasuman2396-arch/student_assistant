@@ -2,7 +2,6 @@ from typing import Optional, List, Dict, Any
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select, and_, delete
 from app.db.models.memory import LongTermMemory
-from app.core.logging import logger
 
 
 class MemoryRepository:

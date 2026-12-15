@@ -1,13 +1,11 @@
 import pytest
-from unittest.mock import AsyncMock, patch, MagicMock
+from unittest.mock import AsyncMock, patch
 from app.mcp.schemas import (
     MCPToolCategory,
     MCPToolCallRequest,
-    MCPToolResult,
 )
 from app.mcp.security import MCPSecurityValidator
 from app.mcp.client import MCPClientManager
-from app.mcp.registry import MCPToolRegistry
 
 
 def test_mcp_security_allowlist():

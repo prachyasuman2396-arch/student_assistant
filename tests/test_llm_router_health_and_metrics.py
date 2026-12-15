@@ -1,7 +1,5 @@
-import pytest
-from unittest.mock import AsyncMock
 from app.llm.router import LLMRouter
-from app.llm.schemas import TaskType, ComplexityLevel, ProviderName, LLMResponse, LLMMessage
+from app.llm.schemas import TaskType, ComplexityLevel, ProviderName
 
 
 def test_select_model_interface():

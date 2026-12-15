@@ -6,7 +6,6 @@ from app.llm.schemas import (
     Capability,
     ProviderName,
     LLMMessage,
-    LLMResponse,
 )
 from app.llm.router import LLMRouter
 

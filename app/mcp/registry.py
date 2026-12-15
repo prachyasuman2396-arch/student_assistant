@@ -8,7 +8,6 @@ from app.study.service import StudyService
 from app.rag.hybrid import HybridRetriever
 from app.db.repositories.memory_repo import MemoryRepository
 from app.db.repositories.conversation_repo import ConversationRepository
-from app.core.logging import logger
 
 
 class MCPToolRegistry:

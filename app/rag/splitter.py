@@ -1,7 +1,6 @@
-import re
 import uuid
 import hashlib
-from typing import List, Optional, Tuple
+from typing import List, Optional
 from pydantic import BaseModel
 from app.core.config import settings
 

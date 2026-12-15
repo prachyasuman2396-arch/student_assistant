@@ -3,8 +3,6 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import text
 from app.db.session import get_db
 from app.core.config import settings
-from app.llm.groq_client import GroqClient
-from app.llm.gemini_client import GeminiClient
 
 router = APIRouter(tags=["Health"])
 

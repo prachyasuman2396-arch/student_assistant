@@ -1,5 +1,5 @@
 import pytest
-from unittest.mock import AsyncMock, patch
+from unittest.mock import AsyncMock
 from app.research.schemas import ResearchArticle, EvidenceLevel
 from app.research.service import ResearchService
 

@@ -1,5 +1,5 @@
 from enum import Enum
-from typing import Annotated, Dict, Any, List, Optional, Union
+from typing import Annotated, Dict, Any, List, Optional
 import operator
 from pydantic import BaseModel, Field
 from typing_extensions import TypedDict

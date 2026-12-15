@@ -1,6 +1,6 @@
 import pytest
 from app.rag.vector_store import RetrievedChunk
-from app.rag.evaluation import RAGEvaluator, BENCHMARK_STUDENT_DATASET, EvaluationSample
+from app.rag.evaluation import RAGEvaluator, EvaluationSample
 
 
 def test_rag_evaluator_metrics_computation():

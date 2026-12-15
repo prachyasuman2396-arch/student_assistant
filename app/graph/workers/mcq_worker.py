@@ -1,7 +1,7 @@
 import json
 import re
 import time
-from typing import Dict, Any, Optional, Callable, List
+from typing import Dict, Any, Optional, Callable
 from app.graph.workers.base import BaseWorker
 from app.graph.state import Task, TaskResult, TaskStatus
 from app.llm.router import LLMRouter

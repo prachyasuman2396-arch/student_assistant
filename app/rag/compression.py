@@ -1,7 +1,6 @@
 import re
 from typing import List, Optional, Set
 from app.rag.vector_store import RetrievedChunk
-from app.core.logging import logger
 
 
 class ContextCompressor:

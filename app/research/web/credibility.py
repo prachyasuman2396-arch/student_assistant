@@ -2,12 +2,11 @@ import inspect
 import os
 import time
 from datetime import datetime, timezone
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, Optional, Tuple
 from urllib.parse import urlparse
 import httpx
 import yaml
 
-from app.core.logging import logger
 from app.research.web.observability import log_security_event
 
 _ALLOWLISTS_PATH = os.path.join(os.path.dirname(__file__), "allowlists.yaml")

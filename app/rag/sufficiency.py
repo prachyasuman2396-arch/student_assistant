@@ -1,5 +1,5 @@
 import re
-from typing import List, Optional
+from typing import List
 from pydantic import BaseModel
 from app.rag.vector_store import RetrievedChunk
 from app.core.logging import logger

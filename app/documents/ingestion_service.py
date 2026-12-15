@@ -1,8 +1,7 @@
-import asyncio
 import hashlib
 import os
 import uuid
-from typing import Any, Dict, List, Optional
+from typing import List
 import aiofiles
 from fastapi import HTTPException, UploadFile
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -15,7 +14,6 @@ from app.db.models.document import Document
 from app.db.repositories.document_repo import DocumentRepository
 from app.documents.embedder import AdaptiveChunker, BgeM3Embedder
 from app.documents.extractors import ExtractionCoordinator
-from app.documents.parser import PDFParser
 from app.documents.triage import PageTriager
 
 
