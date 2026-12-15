@@ -6,6 +6,7 @@ from fastapi import UploadFile, HTTPException
 from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.config import settings
 from app.core.logging import logger
+from app.core.request_context import get_request_id, public_error_detail
 from app.db.models.document import Document
 from app.db.models.chunk import DocumentChunk
 from app.db.repositories.document_repo import DocumentRepository
@@ -153,10 +154,15 @@ class DocumentService:
             return doc_record
 
         except Exception as e:
-            logger.error(f"Failed to process document {doc_record.id}: {e}", exc_info=True)
+            rid = get_request_id()
+            logger.error(f"Failed to process document {doc_record.id} request_id={rid}: {e!r}", exc_info=True)
+            # error_message is shown to the student: keep internals in the logs only.
             await self.repo.update_status(
                 document_id=doc_record.id,
                 status="failed",
-                error_message=str(e),
+                error_message=f"We couldn't process this PDF. Please re-upload it. (reference: {rid})",
             )
-            raise HTTPException(status_code=500, detail=f"Failed to process PDF: {str(e)}")
+            raise HTTPException(
+                status_code=500,
+                detail=public_error_detail("We couldn't process this PDF. Please re-upload it or try another file."),
+            )

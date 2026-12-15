@@ -27,6 +27,7 @@ from app.graph.nodes import DentalGraphNodes
 from app.graph.workflow import create_dental_graph
 from app.graph.state import AgentState
 from app.core.logging import logger
+from app.core.request_context import get_request_id, public_error, public_error_detail
 
 router = APIRouter(prefix="/chat", tags=["Chat"])
 
@@ -397,8 +398,9 @@ async def chat_endpoint(
                 yield f"event: message_end\ndata: {end_payload}\n\n"
 
             except Exception as e:
-                logger.error(f"Streaming error in chat endpoint: {e}", exc_info=True)
-                yield f"event: error\ndata: {json.dumps({'type': 'error', 'error': str(e)})}\n\n"
+                logger.error(f"Streaming error in chat endpoint request_id={get_request_id()}: {e!r}", exc_info=True)
+                err = public_error()
+                yield f"event: error\ndata: {json.dumps({'type': 'error', 'error': err['detail'], 'request_id': err['request_id']})}\n\n"
 
         return StreamingResponse(
             event_generator(),
@@ -430,8 +432,8 @@ async def chat_endpoint(
     try:
         final_state = await workflow.ainvoke(initial_state, config=thread_config)
     except Exception as e:
-        logger.error(f"Graph execution failed: {e}", exc_info=True)
-        raise HTTPException(status_code=500, detail=f"Assistant execution error: {str(e)}")
+        logger.error(f"Graph execution failed request_id={get_request_id()}: {e!r}", exc_info=True)
+        raise HTTPException(status_code=500, detail=public_error_detail())
 
     answer = final_state.get("answer", "No response generated.")
     citations = final_state.get("citations", {})

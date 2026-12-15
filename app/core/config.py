@@ -1,6 +1,15 @@
 from typing import List, Union
-from pydantic import field_validator
+from pydantic import field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+# Secrets that ship in this repo (defaults and .env.example). Never valid outside development.
+INSECURE_DEFAULT_SECRETS = frozenset({
+    "default-insecure-secret-key-change-in-production-12345",
+    "replace-this-with-a-secure-random-secret-key-in-production",
+})
+DEVELOPMENT_ENVIRONMENTS = frozenset({"development", "dev", "local", "test"})
+MIN_JWT_SECRET_BYTES = 32
 
 
 class Settings(BaseSettings):
@@ -14,7 +23,7 @@ class Settings(BaseSettings):
     # Application
     APP_NAME: str = "AI Student Study & Research Assistant"
     ENVIRONMENT: str = "development"
-    DEBUG: bool = True
+    DEBUG: bool = False
     PORT: int = 8000
     HOST: str = "0.0.0.0"
     CORS_ORIGINS: Union[List[str], str] = [
@@ -36,6 +45,19 @@ class Settings(BaseSettings):
             except Exception:
                 return [v]
         return v
+
+    @model_validator(mode="after")
+    def _refuse_insecure_secrets_outside_development(self) -> "Settings":
+        if self.ENVIRONMENT.strip().lower() in DEVELOPMENT_ENVIRONMENTS:
+            return self
+        secret = self.JWT_SECRET_KEY or ""
+        if secret in INSECURE_DEFAULT_SECRETS or len(secret.encode("utf-8")) < MIN_JWT_SECRET_BYTES:
+            raise ValueError(
+                f"JWT_SECRET_KEY must be set to a unique secret of at least {MIN_JWT_SECRET_BYTES} bytes "
+                f"when ENVIRONMENT={self.ENVIRONMENT!r}. Generate one with: "
+                "python -c 'import secrets; print(secrets.token_urlsafe(48))'"
+            )
+        return self
 
     # Database
     DATABASE_URL: str = "postgresql+asyncpg://postgres:postgrespassword@localhost:5432/dental_agent_db"

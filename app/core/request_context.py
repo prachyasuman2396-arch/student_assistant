@@ -1,0 +1,90 @@
+"""Request IDs: generated or accepted per request, echoed in X-Request-ID and in
+every client-facing error, and attached to server-side logs. Clients get the ID;
+details stay in the logs."""
+import json
+import re
+import uuid
+from contextvars import ContextVar
+
+from starlette.types import ASGIApp, Message, Receive, Scope, Send
+
+REQUEST_ID_HEADER = "x-request-id"
+_SAFE_ID = re.compile(r"^[A-Za-z0-9._-]{8,64}$")
+_request_id: ContextVar[str] = ContextVar("request_id", default="")
+
+GENERIC_ERROR_MESSAGE = (
+    "Something went wrong on our side. Please try again; if it keeps happening, "
+    "contact support with the request ID."
+)
+
+
+def get_request_id() -> str:
+    return _request_id.get() or "unknown"
+
+
+def public_error_detail(message: str = GENERIC_ERROR_MESSAGE) -> str:
+    """A string `detail` for HTTPException that keeps the API shape and carries the ID."""
+    return f"{message} (request ID: {get_request_id()})"
+
+
+def public_error(message: str = GENERIC_ERROR_MESSAGE) -> dict:
+    """The only shape of error detail that may be sent to a client."""
+    return {"detail": message, "request_id": get_request_id()}
+
+
+class RequestIdMiddleware:
+    """Pure ASGI middleware (safe for streaming responses)."""
+
+    def __init__(self, app: ASGIApp) -> None:
+        self.app = app
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+
+        incoming = ""
+        for name, value in scope.get("headers", []):
+            if name == REQUEST_ID_HEADER.encode():
+                incoming = value.decode("latin-1")
+                break
+        rid = incoming if _SAFE_ID.match(incoming) else uuid.uuid4().hex
+        token = _request_id.set(rid)
+
+        async def send_with_id(message: Message) -> None:
+            if message["type"] == "http.response.start":
+                headers = [(k, v) for k, v in message.get("headers", []) if k.lower() != REQUEST_ID_HEADER.encode()]
+                headers.append((REQUEST_ID_HEADER.encode(), rid.encode()))
+                message["headers"] = headers
+            await send(message)
+
+        started = False
+
+        async def tracking_send(message: Message) -> None:
+            nonlocal started
+            if message["type"] == "http.response.start":
+                started = True
+            await send_with_id(message)
+
+        try:
+            await self.app(scope, receive, tracking_send)
+        except Exception as exc:
+            # Starlette's own 500 handler sits outside this middleware; answer here so the
+            # response keeps the request ID and never carries exception details.
+            from app.core.logging import logger
+
+            logger.error(
+                f"Unhandled exception request_id={rid} {scope.get('method')} {scope.get('path')}: {exc!r}",
+                exc_info=True,
+            )
+            if started:
+                raise
+            body = json.dumps(public_error()).encode()
+            await send_with_id({
+                "type": "http.response.start",
+                "status": 500,
+                "headers": [(b"content-type", b"application/json"), (b"content-length", str(len(body)).encode())],
+            })
+            await send_with_id({"type": "http.response.body", "body": body})
+        finally:
+            _request_id.reset(token)

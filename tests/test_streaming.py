@@ -148,6 +148,10 @@ async def test_streaming_error_handling(streaming_student):
             assert "text/event-stream" in res.headers["content-type"]
             body_text = res.text
             assert "event: error" in body_text
-            assert "External LLM upstream timeout" in body_text
+            # Internal error details must never reach the client; a request ID does.
+            assert "External LLM upstream timeout" not in body_text
+            assert "RuntimeError" not in body_text
+            assert '"request_id"' in body_text
+            assert res.headers["x-request-id"] in body_text
 
     app.dependency_overrides.clear()

@@ -3,6 +3,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import text
 from app.db.session import get_db
 from app.core.config import settings
+from app.core.logging import logger
 
 router = APIRouter(tags=["Health"])
 
@@ -31,7 +32,8 @@ async def health_check(session: AsyncSession = Depends(get_db)):
         if res.scalar() == 1:
             health_status["database"] = "connected"
     except Exception as e:
-        health_status["database"] = f"disconnected: {str(e)}"
+        logger.error(f"Health check: database unreachable: {e!r}")
+        health_status["database"] = "disconnected"
         health_status["status"] = "degraded"
 
     # 2. pgvector check

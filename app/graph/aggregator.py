@@ -2,12 +2,40 @@ from typing import Dict, Any, List, Optional
 from app.graph.state import TaskResult, TaskStatus, ExecutionPlan
 
 
+_WORKER_LABELS = {
+    "rag": "searching your documents",
+    "research": "searching the research literature",
+    "web": "searching trusted web sources",
+    "tutor": "writing the explanation",
+    "direct_answer": "writing the answer",
+    "mcq": "creating practice questions",
+    "flashcard": "creating flashcards",
+}
+
+
 class ResultAggregator:
     """
     ResultAggregator collects, merges, and formats outputs from all completed tasks.
     Preserves task IDs, deduplicates citation metadata, compiles study artifacts,
     and produces the final grounded answer.
     """
+
+    @staticmethod
+    def render_failure_text(failed_tasks) -> str:
+        """Student-facing failure message. Worker errors stay in the server logs."""
+        from app.core.logging import logger
+
+        steps = []
+        for f in failed_tasks:
+            logger.warning(f"Task {f.task_id} ({f.worker}) failed: {f.error}")
+            label = _WORKER_LABELS.get(f.worker, "one of the steps")
+            if label not in steps:
+                steps.append(label)
+        return (
+            "Sorry, I couldn't finish your request: something went wrong while "
+            + ", ".join(steps)
+            + ".\n\nPlease try again in a moment, or ask for one thing at a time."
+        )
 
     def aggregate(
         self,
@@ -91,12 +119,7 @@ class ResultAggregator:
         if not text_outputs:
             failed_tasks = [r for r in task_results if r.status in (TaskStatus.FAILED, TaskStatus.BLOCKED)]
             if failed_tasks:
-                errors = "; ".join(f"{f.task_id} ({f.worker}): {f.error}" for f in failed_tasks)
-                final_text = (
-                    "I encountered an issue completing some of the requested study tasks:\n"
-                    f"_{errors}_\n\n"
-                    "Please try rephrasing your request or asking the questions individually."
-                )
+                final_text = self.render_failure_text(failed_tasks)
             else:
                 final_text = "I have processed your query, but no substantive answer could be generated."
         else:

@@ -1,10 +1,10 @@
 import os
 from contextlib import asynccontextmanager
-from fastapi import FastAPI, Request, status
+from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import JSONResponse
 from app.core.config import settings
 from app.core.logging import logger
+from app.core.request_context import RequestIdMiddleware
 from app.core.observability import configure_observability
 from app.api.v1 import api_v1_router, health_router
 from app.db.session import init_vector_extension
@@ -51,17 +51,11 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
-# Global Exception Handler
-@app.exception_handler(Exception)
-async def global_exception_handler(request: Request, exc: Exception):
-    logger.error(f"Unhandled exception on {request.method} {request.url.path}: {exc}", exc_info=True)
-    return JSONResponse(
-        status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-        content={
-            "detail": "An internal server error occurred while processing your request.",
-            "error_type": exc.__class__.__name__,
-        },
-    )
+# Unhandled exceptions are logged and turned into a request-ID-only 500 by
+# RequestIdMiddleware (app/core/request_context.py).
+
+# Outermost, so every response (including errors and streams) carries X-Request-ID.
+app.add_middleware(RequestIdMiddleware)
 
 # Register API Routers
 app.include_router(health_router)
