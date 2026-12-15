@@ -18,11 +18,13 @@ def test_select_model_interface():
 
 
 def test_provider_health_tracking():
-    router = LLMRouter()
+    from app.llm.circuit_breaker import CircuitBreaker
+
+    router = LLMRouter(breaker=CircuitBreaker(failure_threshold=1, cooldown_seconds=30))
     assert router._provider_health["groq"] is True
     assert router._provider_health["gemini"] is True
 
-    # Record failure on Groq
+    # Record failure on Groq (threshold 1: the circuit opens)
     router.record_failure("groq")
     assert router._provider_health["groq"] is False
 

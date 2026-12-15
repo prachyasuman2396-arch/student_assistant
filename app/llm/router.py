@@ -16,6 +16,13 @@ from app.core.logging import logger
 from app.core.budget import current_budget, estimate_tokens
 from app.core.config import settings as _settings
 from app.core.observability import traceable
+from app.core.retry import is_retryable
+from app.llm.circuit_breaker import CircuitBreaker
+
+
+def _counts_against_provider(error: BaseException) -> bool:
+    status = getattr(error, "status_code", None) or getattr(error, "code", None)
+    return is_retryable(error) or status in (401, 403, 404)
 
 
 class LLMRouter:
@@ -23,10 +30,15 @@ class LLMRouter:
         self,
         groq_client: Optional[BaseLLMClient] = None,
         gemini_client: Optional[BaseLLMClient] = None,
+        breaker: Optional[CircuitBreaker] = None,
     ):
         self.groq_client = groq_client or GroqClient()
         self.gemini_client = gemini_client or GeminiClient()
-        self._provider_health: Dict[str, bool] = {"groq": True, "gemini": True}
+        # Shared, time-based provider health (one router per process; see app.graph.runtime).
+        self.breaker = breaker or CircuitBreaker(
+            failure_threshold=settings.LLM_BREAKER_FAILURE_THRESHOLD,
+            cooldown_seconds=settings.LLM_BREAKER_COOLDOWN_SECONDS,
+        )
         self._metrics: Dict[str, Any] = {
             "total_requests": 0,
             "fallback_events": 0,
@@ -34,20 +46,32 @@ class LLMRouter:
             "errors": 0,
         }
 
+    @property
+    def _provider_health(self) -> Dict[str, bool]:
+        return {p: self.breaker.available(p) for p in ("groq", "gemini")}
+
     def record_success(self, provider: str) -> None:
         p = provider.lower()
-        self._provider_health[p] = True
+        self.breaker.record_success(p)
         if p in self._metrics["provider_requests"]:
             self._metrics["provider_requests"][p] += 1
         self._metrics["total_requests"] += 1
 
-    def record_failure(self, provider: str) -> None:
+    def record_failure(self, provider: str, error: Optional[BaseException] = None) -> None:
+        """Count a failure against the provider. Client errors (400, validation, our own
+        budget) say nothing about provider health and do not count."""
         p = provider.lower()
-        self._provider_health[p] = False
         self._metrics["errors"] += 1
+        if error is None or _counts_against_provider(error):
+            self.breaker.record_failure(p)
 
     def get_metrics(self) -> Dict[str, Any]:
-        return {**self._metrics, "provider_health": dict(self._provider_health)}
+        return {**self._metrics, "provider_health": dict(self._provider_health),
+                "circuit_state": self.breaker.snapshot()}
+
+    def _client_for(self, provider: ProviderName) -> BaseLLMClient:
+        self.breaker.begin(provider.value)
+        return self.groq_client if provider == ProviderName.GROQ else self.gemini_client
 
     def select_model(
         self,
@@ -218,9 +242,7 @@ class LLMRouter:
             required_capabilities=required_capabilities,
         )
 
-        primary_client = (
-            self.groq_client if routing_info.provider == ProviderName.GROQ else self.gemini_client
-        )
+        primary_client = self._client_for(routing_info.provider)
 
         try:
             resp = await primary_client.generate(
@@ -235,18 +257,14 @@ class LLMRouter:
             self._charge(messages, resp.tokens_used, resp.content)
             return resp
         except Exception as primary_error:
-            self.record_failure(routing_info.provider.value)
+            self.record_failure(routing_info.provider.value, primary_error)
             logger.warning(
                 f"Primary provider {routing_info.provider.value} failed: {primary_error}. Evaluating fallback..."
             )
 
             if routing_info.fallback_provider and routing_info.fallback_model:
                 self._metrics["fallback_events"] += 1
-                fallback_client = (
-                    self.groq_client
-                    if routing_info.fallback_provider == ProviderName.GROQ
-                    else self.gemini_client
-                )
+                fallback_client = self._client_for(routing_info.fallback_provider)
                 logger.info(
                     f"Switching to fallback provider {routing_info.fallback_provider.value} (model={routing_info.fallback_model})"
                 )
@@ -262,7 +280,7 @@ class LLMRouter:
                     self._charge(messages, fallback_resp.tokens_used, fallback_resp.content)
                     return fallback_resp
                 except Exception as fallback_error:
-                    self.record_failure(routing_info.fallback_provider.value)
+                    self.record_failure(routing_info.fallback_provider.value, fallback_error)
                     logger.error(
                         f"Fallback provider {routing_info.fallback_provider.value} also failed: {fallback_error}"
                     )
@@ -311,9 +329,7 @@ class LLMRouter:
             required_capabilities=required_capabilities,
         )
 
-        primary_client = (
-            self.groq_client if routing_info.provider == ProviderName.GROQ else self.gemini_client
-        )
+        primary_client = self._client_for(routing_info.provider)
 
         tokens_yielded = 0
         try:
@@ -332,17 +348,13 @@ class LLMRouter:
                 }
             self.record_success(routing_info.provider.value)
         except Exception as primary_error:
-            self.record_failure(routing_info.provider.value)
+            self.record_failure(routing_info.provider.value, primary_error)
             logger.warning(
                 f"Primary streaming provider {routing_info.provider.value} failed: {primary_error} (tokens_yielded={tokens_yielded})"
             )
             if tokens_yielded == 0 and routing_info.fallback_provider and routing_info.fallback_model:
                 self._metrics["fallback_events"] += 1
-                fallback_client = (
-                    self.groq_client
-                    if routing_info.fallback_provider == ProviderName.GROQ
-                    else self.gemini_client
-                )
+                fallback_client = self._client_for(routing_info.fallback_provider)
                 logger.info(
                     f"Switching streaming to fallback {routing_info.fallback_provider.value} ({routing_info.fallback_model})"
                 )
@@ -360,7 +372,7 @@ class LLMRouter:
                         }
                     self.record_success(routing_info.fallback_provider.value)
                 except Exception as fallback_error:
-                    self.record_failure(routing_info.fallback_provider.value)
+                    self.record_failure(routing_info.fallback_provider.value, fallback_error)
                     raise fallback_error
             else:
                 raise primary_error

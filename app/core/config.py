@@ -142,6 +142,9 @@ class Settings(BaseSettings):
     AGENT_REQUEST_DEADLINE_SECONDS: float = 90.0
     # Conversation history given to the planner and workers each turn (older turns are summarized).
     HISTORY_TOKEN_BUDGET: int = 1500
+    # LLM provider circuit breaker (shared across requests).
+    LLM_BREAKER_FAILURE_THRESHOLD: int = 3
+    LLM_BREAKER_COOLDOWN_SECONDS: float = 30.0
 
     # LLM Providers
     DEFAULT_LLM_PROVIDER: str = "groq"
