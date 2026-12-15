@@ -4,16 +4,14 @@ import tempfile
 import pymupdf
 from unittest.mock import AsyncMock, MagicMock
 from app.documents.parser import PDFParser
-from app.rag.splitter import StructureAwareSplitter, HierarchicalChunk
-from app.rag.embeddings import EmbeddingCache, FastEmbedEmbeddingProvider
+from app.rag.splitter import StructureAwareSplitter
+from app.rag.embeddings import EmbeddingCache
 from app.rag.query_analysis import QueryAnalyzer
 from app.rag.reranker import CrossEncoderReranker
 from app.rag.compression import ContextCompressor
 from app.rag.sufficiency import EvidenceSufficiencyChecker
 from app.rag.vector_store import RetrievedChunk, PgVectorRetriever
-from app.rag.hybrid import HybridRetriever, RetrievalCache
-from app.db.models.chunk import DocumentChunk
-from app.db.models.document import Document
+from app.rag.hybrid import HybridRetriever
 
 
 # 1. Validation and Extraction Tests
@@ -87,7 +85,15 @@ def test_structure_aware_parent_child_chunking():
 # 3. Query Analysis & Contextual Rewriting
 @pytest.mark.asyncio
 async def test_query_analyzer_heuristic_and_standalone():
-    analyzer = QueryAnalyzer()
+    # Inject a mocked router: unit tests must never call a real LLM provider.
+    router = MagicMock()
+    router.execute_with_fallback = AsyncMock(
+        return_value=MagicMock(
+            content='{"standalone_query": "What are the key enzymes of mitochondria?", '
+            '"retrieval_needed": true, "intent": "tutor"}'
+        )
+    )
+    analyzer = QueryAnalyzer(router=router)
 
     # Query with pronoun referring to history
     history = [
@@ -102,8 +108,11 @@ async def test_query_analyzer_heuristic_and_standalone():
     )
 
     assert result.original_query == follow_up
-    assert "mitochondria" in result.standalone_query.lower() or "enzymes" in result.standalone_query.lower()
+    assert result.standalone_query == "What are the key enzymes of mitochondria?"
     assert result.retrieval_needed is True
+    router.execute_with_fallback.assert_awaited_once()
+    sent = router.execute_with_fallback.await_args.kwargs["messages"][1].content
+    assert "mitochondria" in sent.lower()  # history was passed to the rewriter
 
 
 # 4. Cross-Encoder Reranker
