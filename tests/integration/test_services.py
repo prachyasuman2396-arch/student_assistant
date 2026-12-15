@@ -1,6 +1,6 @@
 """Integration checks against real Postgres+pgvector and Redis.
 
-Run with `pytest -m integration --integration` once `docker compose up -d db redis`
+Run with `pytest -m integration --integration` once `make dev-services`
 and `alembic upgrade head` have been run. CI runs these against service containers.
 """
 import os
@@ -56,3 +56,42 @@ async def test_redis_round_trip():
         assert await client.get("integration:ping") == b"pong"
     finally:
         await client.aclose()
+
+
+def _redis_url() -> str:
+    return os.environ.get("REDIS_URL", settings.REDIS_URL)
+
+
+async def test_redis_counter_store_against_real_redis():
+    """The rate limiter's store: atomic increments, TTL set once, delete."""
+    import uuid
+
+    from app.core.rate_limit import RedisCounterStore
+
+    store = RedisCounterStore(_redis_url())
+    key = f"integration:counter:{uuid.uuid4().hex}"
+    try:
+        assert await store.incr(key, 1, 60) == 1
+        assert await store.incr(key, 4, 600) == 5
+        assert 0 < await store.ttl(key) <= 60  # expire(nx=True): the first window sticks
+        await store.delete(key)
+        assert await store.get(key) == 0
+    finally:
+        await store._redis.aclose()
+
+
+async def test_redis_rejects_unauthenticated_clients_when_password_configured():
+    from urllib.parse import urlsplit, urlunsplit
+
+    import redis.asyncio as redis
+    from redis.exceptions import AuthenticationError, ResponseError
+
+    parts = urlsplit(_redis_url())
+    if not parts.password:
+        pytest.skip("REDIS_URL has no password (CI service containers cannot set one)")
+    anonymous = redis.from_url(urlunsplit(parts._replace(netloc=f"{parts.hostname}:{parts.port or 6379}")))
+    try:
+        with pytest.raises((AuthenticationError, ResponseError)):
+            await anonymous.ping()
+    finally:
+        await anonymous.aclose()

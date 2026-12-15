@@ -1,10 +1,13 @@
-.PHONY: up down migrate test test-integration lint lock eval ingest
+.PHONY: up down dev-services migrate test test-integration lint lock eval ingest
 
 up:
-	docker-compose up --build -d
+	docker compose up --build -d
 
 down:
-	docker-compose down
+	docker compose down
+
+dev-services:
+	docker compose -f docker-compose.yml -f docker-compose.dev.yml up -d --wait db redis
 
 migrate:
 	alembic upgrade head

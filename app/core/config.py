@@ -1,5 +1,8 @@
 from typing import List, Literal, Optional, Union
+from urllib.parse import urlsplit
+
 from pydantic import field_validator, model_validator
+from sqlalchemy.engine import make_url
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -9,6 +12,8 @@ INSECURE_DEFAULT_SECRETS = frozenset({
     "replace-this-with-a-secure-random-secret-key-in-production",
 })
 DEVELOPMENT_ENVIRONMENTS = frozenset({"development", "dev", "local", "test"})
+# Passwords that ship in examples and old compose files; never valid outside development.
+INSECURE_DEFAULT_DB_PASSWORDS = frozenset({"", "postgres", "postgrespassword", "password", "change-me"})
 MIN_JWT_SECRET_BYTES = 32
 
 
@@ -64,6 +69,32 @@ class Settings(BaseSettings):
                 f"when ENVIRONMENT={self.ENVIRONMENT!r}. Generate one with: "
                 "python -c 'import secrets; print(secrets.token_urlsafe(48))'"
             )
+        return self
+
+    @model_validator(mode="after")
+    def _refuse_insecure_infrastructure_outside_development(self) -> "Settings":
+        if self.S3_ENDPOINT_URL or self.S3_BUCKET:
+            # The ingestion worker reads uploads from the shared UPLOAD_STORAGE_DIR volume;
+            # there is no authenticated object-storage backend (see docs/FOLLOWUPS.md).
+            raise ValueError(
+                "S3_ENDPOINT_URL/S3_BUCKET are set, but object storage is not supported. Unset them; "
+                "uploads are stored in UPLOAD_STORAGE_DIR, which the API and worker must share."
+            )
+        if self.ENVIRONMENT.strip().lower() in DEVELOPMENT_ENVIRONMENTS:
+            return self
+        for name in ("DATABASE_URL", "DATABASE_SYNC_URL"):
+            password = make_url(getattr(self, name)).password or ""
+            if password in INSECURE_DEFAULT_DB_PASSWORDS or len(password) < 16:
+                raise ValueError(
+                    f"{name} must use a unique database password of at least 16 characters "
+                    f"when ENVIRONMENT={self.ENVIRONMENT!r}."
+                )
+        for name in ("REDIS_URL", "CELERY_BROKER_URL", "CELERY_RESULT_BACKEND"):
+            if not urlsplit(getattr(self, name)).password:
+                raise ValueError(
+                    f"{name} must include the Redis password (redis://:PASSWORD@host:6379/0) "
+                    f"when ENVIRONMENT={self.ENVIRONMENT!r}."
+                )
         return self
 
     # Database
@@ -155,6 +186,7 @@ class Settings(BaseSettings):
     # Async Ingestion & Object Storage (Celery / Redis / S3)
     CELERY_BROKER_URL: str = "redis://redis:6379/0"
     CELERY_RESULT_BACKEND: str = "redis://redis:6379/0"
+    # Not supported: setting either refuses startup (see _refuse_insecure_infrastructure_outside_development).
     S3_ENDPOINT_URL: str = ""
     S3_BUCKET: str = ""
     S3_ACCESS_KEY: str = ""

@@ -1,4 +1,16 @@
-version: '3.8'
+# Production-shaped stack. Secrets come from .env (see .env.example); compose refuses to
+# start without them. Postgres and Redis are reachable only on the internal network:
+# for local development add docker-compose.dev.yml, which publishes them on 127.0.0.1.
+
+x-app-env: &app-env
+  DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-student_app}:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}@db:5432/${POSTGRES_DB:-dental_agent_db}
+  DATABASE_SYNC_URL: postgresql+psycopg://${POSTGRES_USER:-student_app}:${POSTGRES_PASSWORD}@db:5432/${POSTGRES_DB:-dental_agent_db}
+  REDIS_URL: redis://:${REDIS_PASSWORD:?set REDIS_PASSWORD in .env}@redis:6379/0
+  CELERY_BROKER_URL: redis://:${REDIS_PASSWORD}@redis:6379/1
+  CELERY_RESULT_BACKEND: redis://:${REDIS_PASSWORD}@redis:6379/2
+  UPLOAD_STORAGE_DIR: /app/uploads
+  ENVIRONMENT: ${ENVIRONMENT:-production}
+  DEBUG: "false"
 
 services:
   db:
@@ -6,15 +18,13 @@ services:
     container_name: dental_assistant_db
     restart: unless-stopped
     environment:
-      POSTGRES_USER: postgres
-      POSTGRES_PASSWORD: postgrespassword
-      POSTGRES_DB: dental_agent_db
-    ports:
-      - "5432:5432"
+      POSTGRES_USER: ${POSTGRES_USER:-student_app}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
+      POSTGRES_DB: ${POSTGRES_DB:-dental_agent_db}
     volumes:
       - pgdata:/var/lib/postgresql/data
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U postgres -d dental_agent_db"]
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
       interval: 5s
       timeout: 5s
       retries: 5
@@ -23,8 +33,12 @@ services:
     image: redis:7-alpine
     container_name: dental_assistant_redis
     restart: unless-stopped
-    ports:
-      - "6379:6379"
+    environment:
+      # redis-cli reads REDISCLI_AUTH, so the healthcheck authenticates without the password on argv.
+      REDISCLI_AUTH: ${REDIS_PASSWORD:?set REDIS_PASSWORD in .env}
+    command: ["sh", "-c", "exec redis-server --requirepass \"$$REDISCLI_AUTH\" --appendonly yes"]
+    volumes:
+      - redisdata:/data
     healthcheck:
       test: ["CMD", "redis-cli", "ping"]
       interval: 5s
@@ -44,17 +58,12 @@ services:
         condition: service_healthy
     ports:
       - "8000:8000"
-    environment:
-      - DATABASE_URL=postgresql+asyncpg://postgres:postgrespassword@db:5432/dental_agent_db
-      - DATABASE_SYNC_URL=postgresql+psycopg://postgres:postgrespassword@db:5432/dental_agent_db
-      - CELERY_BROKER_URL=redis://redis:6379/0
-      - CELERY_RESULT_BACKEND=redis://redis:6379/0
-      - ENVIRONMENT=production
-      - DEBUG=false
     env_file:
-      - .env
+      - path: .env
+        required: false  # secrets are enforced by the ${VAR:?} interpolation above
+    environment: *app-env
     volumes:
-      - ./uploads:/app/uploads
+      - uploads:/app/uploads
 
   celery_worker:
     build:
@@ -68,16 +77,14 @@ services:
         condition: service_healthy
       redis:
         condition: service_healthy
-    environment:
-      - DATABASE_URL=postgresql+asyncpg://postgres:postgrespassword@db:5432/dental_agent_db
-      - DATABASE_SYNC_URL=postgresql+psycopg://postgres:postgrespassword@db:5432/dental_agent_db
-      - CELERY_BROKER_URL=redis://redis:6379/0
-      - CELERY_RESULT_BACKEND=redis://redis:6379/0
-      - ENVIRONMENT=production
     env_file:
-      - .env
+      - path: .env
+        required: false  # secrets are enforced by the ${VAR:?} interpolation above
+    environment: *app-env
     volumes:
-      - ./uploads:/app/uploads
+      - uploads:/app/uploads
 
 volumes:
   pgdata:
+  redisdata:
+  uploads:

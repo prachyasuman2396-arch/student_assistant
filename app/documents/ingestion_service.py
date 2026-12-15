@@ -17,29 +17,18 @@ from app.documents.extractors import ExtractionCoordinator
 from app.documents.triage import PageTriager
 
 
-class ObjectStorageClient:
-    """
-    Persists raw uploaded PDF bytes to S3/MinIO when configured,
-    falling back transparently to the local upload volume.
+class UploadStorage:
+    """Stores raw uploads in UPLOAD_STORAGE_DIR, a volume shared by the API and the
+    ingestion worker (which opens ``Document.file_path`` as a local file).
+
+    File names are server-generated; the user's filename is kept only in the database.
     """
 
     @staticmethod
-    async def save_bytes(storage_key: str, data: bytes) -> str:
-        if settings.S3_ENDPOINT_URL and settings.S3_BUCKET:
-            try:
-                import httpx
-                url = f"{settings.S3_ENDPOINT_URL.rstrip('/')}/{settings.S3_BUCKET}/{storage_key}"
-                async with httpx.AsyncClient(timeout=15.0) as client:
-                    resp = await client.put(url, content=data)
-                    if resp.status_code in (200, 201, 204):
-                        return url
-                    logger.warning(f"S3/MinIO PUT returned {resp.status_code}; falling back to local disk.")
-            except Exception as e:
-                logger.warning(f"S3/MinIO storage failed ({e}); falling back to local disk.")
-
+    async def save_bytes(data: bytes) -> str:
         os.makedirs(settings.UPLOAD_STORAGE_DIR, exist_ok=True)
-        dest_path = os.path.join(settings.UPLOAD_STORAGE_DIR, storage_key)
-        async with aiofiles.open(dest_path, "wb") as out_f:
+        dest_path = os.path.join(settings.UPLOAD_STORAGE_DIR, f"{uuid.uuid4().hex}.pdf")
+        async with aiofiles.open(dest_path, "xb") as out_f:
             await out_f.write(data)
         return dest_path
 
@@ -116,8 +105,7 @@ class IngestionService:
             logger.info(f"Idempotent upload hit for user={user_id}: returning existing doc {existing_doc.id}")
             return existing_doc
 
-        storage_key = f"{uuid.uuid4()}_{os.path.basename(file.filename)}"
-        stored_path = await ObjectStorageClient.save_bytes(storage_key, file_bytes)
+        stored_path = await UploadStorage.save_bytes(file_bytes)
 
         doc_record = await self.repo.create(
             user_id=user_id,

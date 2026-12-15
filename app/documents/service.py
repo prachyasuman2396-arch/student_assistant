@@ -33,7 +33,7 @@ class DocumentService:
             raise HTTPException(status_code=400, detail="Only PDF files are supported.")
 
         os.makedirs(settings.UPLOAD_STORAGE_DIR, exist_ok=True)
-        unique_filename = f"{uuid.uuid4()}_{file.filename}"
+        unique_filename = f"{uuid.uuid4().hex}.pdf"  # never put the client filename in a path
         dest_path = os.path.join(settings.UPLOAD_STORAGE_DIR, unique_filename)
 
         # 2. Stream to disk and enforce size limit

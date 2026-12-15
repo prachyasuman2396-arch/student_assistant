@@ -7,6 +7,14 @@ from pydantic import ValidationError
 from app.core.config import INSECURE_DEFAULT_SECRETS, Settings
 
 STRONG = "k" * 48
+DB_PW = "p" * 24
+SECURE_INFRA = {
+    "DATABASE_URL": f"postgresql+asyncpg://app:{DB_PW}@db:5432/x",
+    "DATABASE_SYNC_URL": f"postgresql+psycopg://app:{DB_PW}@db:5432/x",
+    "REDIS_URL": "redis://:r3dis-pass@redis:6379/0",
+    "CELERY_BROKER_URL": "redis://:r3dis-pass@redis:6379/1",
+    "CELERY_RESULT_BACKEND": "redis://:r3dis-pass@redis:6379/2",
+}
 
 
 @pytest.mark.parametrize("env", ["production", "staging", "prod"])
@@ -17,7 +25,7 @@ def test_non_development_refuses_default_or_short_jwt_secret(env, secret):
 
 
 def test_non_development_accepts_strong_secret():
-    s = Settings(_env_file=None, ENVIRONMENT="production", JWT_SECRET_KEY=STRONG)
+    s = Settings(_env_file=None, ENVIRONMENT="production", JWT_SECRET_KEY=STRONG, **SECURE_INFRA)
     assert s.JWT_SECRET_KEY == STRONG
 
 

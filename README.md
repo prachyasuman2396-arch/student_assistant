@@ -108,7 +108,8 @@ Query ─► bge-m3 ─┬─► Dense Top-50 (pgvector <=>)
 ```
 
 ### Makefile Targets & Evaluation
-- `make up`: Start Postgres+pgvector, Redis, Celery worker, and FastAPI (`docker-compose up --build -d`).
+- `make up`: Start Postgres+pgvector, Redis, Celery worker, and FastAPI (`docker compose up --build -d`).
+- `make dev-services`: Start only Postgres and Redis, published on 127.0.0.1, for local development and integration tests.
 - `make migrate`: Run `alembic upgrade head`.
 - `make test`: Run unit tests offline (`pytest -v -m "not integration"`; sockets are blocked).
 - `make test-integration`: Run integration tests against real Postgres+pgvector and Redis (`pytest -m integration --integration`).
@@ -190,16 +191,18 @@ Fill in your credentials in `.env`:
 
 ## 🐳 Docker Deployment
 
-The simplest way to run the entire stack (PostgreSQL with `pgvector` + FastAPI Backend) is with Docker Compose:
+The simplest way to run the entire stack (PostgreSQL with `pgvector`, Redis, Celery worker, FastAPI) is with Docker Compose. Copy `.env.example` to `.env` and set at least `POSTGRES_PASSWORD`, `REDIS_PASSWORD` and `JWT_SECRET_KEY`; compose refuses to start without the first two, and the API refuses to start outside development with weak values.
 
 ```bash
-docker-compose up --build -d
+docker compose up --build -d
 ```
 
 Check logs:
 ```bash
-docker-compose logs -f backend
+docker compose logs -f backend
 ```
+
+Postgres and Redis are not published on the host in `docker-compose.yml`; Redis requires a password. For local development, `make dev-services` adds `docker-compose.dev.yml`, which publishes both on `127.0.0.1` only.
 
 Once running, access:
 - **API Swagger Documentation:** [http://localhost:8000/docs](http://localhost:8000/docs)
@@ -232,9 +235,10 @@ Unit tests run fully offline: `pytest-socket` blocks network access, a 60s timeo
 source .venv/bin/activate
 pytest -v -m "not integration"            # unit tests, no network
 
-docker compose up -d db redis
+make dev-services                         # Postgres+pgvector and Redis on 127.0.0.1
 alembic upgrade head
-pytest -v -m integration --integration    # Postgres+pgvector and Redis
+REDIS_URL="redis://:$REDIS_PASSWORD@localhost:6379/0" \
+  pytest -v -m integration --integration
 ```
 
 CI (`.github/workflows/ci.yml`) runs lint and type checks, the unit tests with a coverage floor, and the integration tests against Postgres+pgvector and Redis service containers.

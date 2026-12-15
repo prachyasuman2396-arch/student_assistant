@@ -1,0 +1,10 @@
+# Local development only: publish Postgres and Redis on loopback so tests, alembic and a
+# locally run API can reach them. Never use this file on a shared or public host.
+#   docker compose -f docker-compose.yml -f docker-compose.dev.yml up -d db redis
+services:
+  db:
+    ports:
+      - "127.0.0.1:5432:5432"
+  redis:
+    ports:
+      - "127.0.0.1:6379:6379"
