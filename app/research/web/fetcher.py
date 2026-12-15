@@ -1,101 +1,52 @@
 import asyncio
 import hashlib
-import ipaddress
-import socket
 import time
 import urllib.robotparser
 import weakref
-from typing import Dict, List, Optional, Tuple
-from urllib.parse import urlparse, urljoin
+from typing import Dict, Optional
+from urllib.parse import urlsplit
 
 import httpx
 
 from app.core.config import settings
 from app.core.logging import logger
 from app.core.observability import traceable
+from app.core.safe_http import (
+    FetchRejectedError,
+    SafeHttpClient,
+    SSRFBlockedError,
+    check_url,
+    is_ip_disallowed,
+    resolve_validated,
+    system_resolver,
+)
 from app.research.web.observability import WEB_METRICS, log_security_event
 from app.research.web.schemas import FetchedPage
 
-
-class SSRFBlockedError(ValueError):
-    """Raised when a URL or redirect resolves to a disallowed IP or scheme."""
+# Re-exported: callers import these from the fetcher module.
+__all__ = [
+    "FetchRejectedError",
+    "RobotsDisallowedError",
+    "SSRFBlockedError",
+    "WebFetcher",
+    "is_ip_disallowed",
+    "resolve_and_validate_url",
+]
 
 
 class RobotsDisallowedError(PermissionError):
     """Raised when robots.txt disallows crawling the target path."""
 
 
-class FetchRejectedError(ValueError):
-    """Raised when HTTP fetch violates size, status, or content rules."""
-
-
-def is_ip_disallowed(ip_str: str) -> bool:
-    """
-    Returns True if IP is private (RFC1918), loopback, link-local (169.254/16),
-    unique-local (fc00::/7), multicast, reserved, or unspecified.
-    """
+async def resolve_and_validate_url(url: str, user_id: str = "") -> tuple[str, str, str]:
+    """Validate ``url`` and resolve it once. Returns (url, hostname, pinned_ip)."""
     try:
-        ip_obj = ipaddress.ip_address(ip_str)
-    except ValueError:
-        return True
-    return bool(
-        ip_obj.is_private
-        or ip_obj.is_loopback
-        or ip_obj.is_link_local
-        or ip_obj.is_multicast
-        or ip_obj.is_reserved
-        or ip_obj.is_unspecified
-    )
-
-
-async def resolve_and_validate_url(url: str, user_id: str = "") -> Tuple[str, str, str]:
-    """
-    1. Enforce HTTPS only, reject userinfo, encoded payload fragments, and URLs > 2KB.
-    2. Resolve DNS via asyncio + socket.getaddrinfo and reject ANY disallowed IP.
-    Returns (normalized_url, hostname, pinned_ip).
-    """
-    if not url or len(url.encode("utf-8")) > 2048:
-        raise SSRFBlockedError("URL is empty or exceeds 2KB limit.")
-
-    parsed = urlparse(url)
-    if parsed.scheme.lower() != "https":
-        log_security_event("ssrf_blocked", url, user_id, f"Disallowed scheme: {parsed.scheme}")
-        raise SSRFBlockedError(f"HTTPS only: scheme '{parsed.scheme}' rejected.")
-
-    if parsed.username or parsed.password:
-        log_security_event("ssrf_blocked", url, user_id, "Userinfo in URL rejected")
-        raise SSRFBlockedError("URL userinfo is not allowed.")
-
-    if parsed.fragment and ("%" in parsed.fragment or "javascript:" in parsed.fragment.lower()):
-        log_security_event("ssrf_blocked", url, user_id, "Suspicious encoded fragment")
-        raise SSRFBlockedError("Encoded payload in URL fragment rejected.")
-
-    host = parsed.hostname
-    if not host:
-        raise SSRFBlockedError("Missing hostname.")
-
-    port = parsed.port or 443
-    loop = asyncio.get_running_loop()
-    try:
-        addr_info = await loop.run_in_executor(
-            None, socket.getaddrinfo, host, port, socket.AF_UNSPEC, socket.SOCK_STREAM
-        )
-    except socket.gaierror as e:
-        raise SSRFBlockedError(f"DNS resolution failed for {host}: {e}")
-
-    if not addr_info:
-        raise SSRFBlockedError(f"No DNS records returned for {host}.")
-
-    pinned_ip = ""
-    for family, _type, _proto, _canonname, sockaddr in addr_info:
-        ip_str = sockaddr[0]
-        if is_ip_disallowed(ip_str):
-            log_security_event("ssrf_blocked", url, user_id, f"Resolved to disallowed IP {ip_str}")
-            raise SSRFBlockedError(f"SSRF blocked: {host} resolved to disallowed IP {ip_str}.")
-        if not pinned_ip:
-            pinned_ip = ip_str
-
-    return url, host, pinned_ip
+        target = check_url(url)
+        ips = await resolve_validated(target, system_resolver)
+    except SSRFBlockedError as exc:
+        log_security_event("ssrf_blocked", url, user_id, str(exc))
+        raise
+    return target.url, target.host, ips[0]
 
 
 class _RobotsCacheEntry:
@@ -106,23 +57,33 @@ class _RobotsCacheEntry:
 
 class WebFetcher:
     """
-    Async web fetcher with mandatory SSRF guard, IP pinning, manual redirect checks,
-    robots.txt respect (24h cached), per-domain concurrency cap (Semaphore(1)),
-    10MB streaming abort cap, and bounded Playwright JS fallback.
+    Web fetcher for the research worker. Every request (robots.txt, the page and
+    each redirect hop) goes through app.core.safe_http.SafeHttpClient: HTTPS only,
+    one validated DNS resolution per host, connections pinned to that IP, manual
+    redirect re-validation, a byte cap and a content-type allowlist.
+
+    Playwright is off by default. When enabled, every browser request (document,
+    subresource, XHR) is validated first and private targets are aborted. Browsers
+    resolve DNS themselves, so pinning is not possible there; keep it disabled on
+    hosts that can reach internal services.
     """
 
     def __init__(
         self,
         redis_client=None,
-        http_client_factory=None,
+        safe_http: Optional[SafeHttpClient] = None,
         playwright_fetcher=None,
     ):
         self.redis = redis_client
-        self._http_client_factory = http_client_factory
+        self.user_agent = f"StudentAssistantBot/1.0 (+contact:{settings.SUPPORT_EMAIL})"
+        self.http = safe_http or SafeHttpClient(
+            timeout=settings.WEB_WORKER_FETCH_TIMEOUT_S,
+            max_bytes=settings.WEB_WORKER_MAX_FETCH_MB * 1024 * 1024,
+            user_agent=self.user_agent,
+        )
         self._playwright_fetcher = playwright_fetcher
         self._domain_semaphores: weakref.WeakValueDictionary[str, asyncio.Semaphore] = weakref.WeakValueDictionary()
         self._local_robots_cache: Dict[str, _RobotsCacheEntry] = {}
-        self.user_agent = f"StudentAssistantBot/1.0 (+contact:{settings.SUPPORT_EMAIL})"
 
     def _get_domain_semaphore(self, domain: str) -> asyncio.Semaphore:
         sem = self._domain_semaphores.get(domain)
@@ -141,7 +102,9 @@ class WebFetcher:
             parser.parse(robots_txt.splitlines())
             return parser.can_fetch(self.user_agent, path)
 
-    async def check_robots(self, domain: str, path: str, user_id: str = "") -> bool:
+    async def check_robots(
+        self, domain: str, path: str, user_id: str = "", pinned_ip: Optional[str] = None
+    ) -> bool:
         cache_key = f"web:robots:{domain}"
         robots_txt: Optional[str] = None
 
@@ -151,7 +114,7 @@ class WebFetcher:
                 if cached is not None:
                     robots_txt = cached.decode("utf-8") if isinstance(cached, bytes) else str(cached)
             except Exception as e:
-                logger.debug(f"Redis robots cache read error: {e}")
+                logger.warning(f"Redis robots cache read failed for {domain}: {e}")
 
         if robots_txt is None:
             local = self._local_robots_cache.get(domain)
@@ -159,34 +122,44 @@ class WebFetcher:
                 robots_txt = local.rules_text
 
         if robots_txt is None:
-            robots_url = f"https://{domain}/robots.txt"
             try:
-                _, _, pinned_ip = await resolve_and_validate_url(robots_url, user_id=user_id)
-                client = self._build_client(pinned_ip=pinned_ip, hostname=domain, timeout=10.0)
-                async with client:
-                    resp = await client.get(robots_url, headers={"User-Agent": self.user_agent})
-                    robots_txt = resp.text if resp.status_code == 200 else ""
-            except SSRFBlockedError:
+                resp = await self.http.get(
+                    f"https://{domain}/robots.txt",
+                    headers={"User-Agent": self.user_agent},
+                    allowed_content_types={"text/plain", "text/html"},
+                    max_bytes=512 * 1024,
+                    pin=(domain, pinned_ip) if pinned_ip else None,
+                )
+                robots_txt = resp.text
+            except SSRFBlockedError as exc:
+                log_security_event("ssrf_blocked", f"https://{domain}/robots.txt", user_id, str(exc))
                 raise
-            except Exception:
+            except (FetchRejectedError, httpx.HTTPError) as exc:  # missing/unreachable robots.txt means allow
+                logger.info(f"No usable robots.txt for {domain}: {exc}")
                 robots_txt = ""
 
             self._local_robots_cache[domain] = _RobotsCacheEntry(robots_txt, time.time() + 86400)
             if self.redis is not None:
                 try:
                     await self.redis.set(cache_key, robots_txt, ex=86400)
-                except Exception:
-                    pass
+                except Exception as e:
+                    logger.warning(f"Redis robots cache write failed for {domain}: {e}")
 
         return self._is_allowed_by_robots_text(robots_txt, path or "/")
 
-    def _build_client(self, pinned_ip: str, hostname: str, timeout: float) -> httpx.AsyncClient:
-        if self._http_client_factory is not None:
-            return self._http_client_factory(pinned_ip=pinned_ip, hostname=hostname, timeout=timeout)
-        return httpx.AsyncClient(
-            timeout=timeout,
-            follow_redirects=False,
-        )
+    async def _guard_browser_request(self, route) -> None:
+        """Playwright route handler: abort any request that fails the SSRF policy."""
+        url = route.request.url
+        if url.startswith(("data:", "blob:")):
+            await route.continue_()
+            return
+        try:
+            await self.http.validate(url)
+        except SSRFBlockedError as exc:
+            log_security_event("ssrf_blocked", url, "", f"playwright: {exc}")
+            await route.abort("blockedbyclient")
+            return
+        await route.continue_()
 
     async def _playwright_fetch(self, url: str, preferred_language: str) -> str:
         if self._playwright_fetcher is not None:
@@ -199,7 +172,9 @@ class WebFetcher:
                 context = await browser.new_context(
                     user_agent=self.user_agent,
                     locale=preferred_language,
+                    service_workers="block",
                 )
+                await context.route("**/*", self._guard_browser_request)
                 page = await context.new_page()
                 await page.goto(url, wait_until="networkidle", timeout=20000)
                 return await page.content()
@@ -215,85 +190,43 @@ class WebFetcher:
         allow_playwright: bool = True,
     ) -> FetchedPage:
         t0 = time.perf_counter()
+        # One validated resolution per host, reused for robots.txt and the page.
         current_url, host, pinned_ip = await resolve_and_validate_url(url, user_id=user_id)
-        parsed = urlparse(current_url)
+        path = urlsplit(current_url).path or "/"
 
-        allowed = await self.check_robots(host, parsed.path or "/", user_id=user_id)
-        if not allowed:
+        if not await self.check_robots(host, path, user_id=user_id, pinned_ip=pinned_ip):
             WEB_METRICS.web_fetch_rejections_total["robots_disallowed"] += 1
             raise RobotsDisallowedError(f"robots.txt disallows fetching {current_url}")
 
-        max_bytes = settings.WEB_WORKER_MAX_FETCH_MB * 1024 * 1024
-        sem = self._get_domain_semaphore(host)
         headers = {
             "User-Agent": self.user_agent,
             "Accept": "text/html,application/xhtml+xml",
             "Accept-Language": preferred_language,
         }
-
-        async with sem:
-            redirects_followed = 0
-            final_url = current_url
-            status_code = 200
-            content_type = "text/html"
-            raw_html = ""
-
-            while True:
-                client = self._build_client(
-                    pinned_ip=pinned_ip,
-                    hostname=host,
-                    timeout=settings.WEB_WORKER_FETCH_TIMEOUT_S,
+        async with self._get_domain_semaphore(host):
+            try:
+                resp = await self.http.get(
+                    current_url,
+                    headers=headers,
+                    allowed_content_types={"text/html", "application/xhtml+xml"},
+                    pin=(host, pinned_ip),
                 )
-                async with client:
-                    req_headers = {**headers, "Host": host}
-                    async with client.stream(
-                        "GET",
-                        final_url,
-                        headers=req_headers,
-                        extensions={"sni_hostname": host},
-                    ) as resp:
-                        status_code = resp.status_code
-                        content_type = resp.headers.get("content-type", "text/html")
+            except SSRFBlockedError as exc:
+                log_security_event("ssrf_blocked", url, user_id, str(exc))
+                raise
+            except FetchRejectedError as exc:
+                reason = "size_exceeded" if "exceeds" in str(exc) else "rejected"
+                WEB_METRICS.web_fetch_rejections_total[reason] += 1
+                raise
 
-                        if status_code in (301, 302, 303, 307, 308):
-                            if redirects_followed >= 3:
-                                raise FetchRejectedError("Exceeded max redirects (3).")
-                            loc = resp.headers.get("location")
-                            if not loc:
-                                raise FetchRejectedError("Redirect without Location header.")
-                            next_url = urljoin(final_url, loc)
-                            # Re-run mandatory SSRF validation on every redirect target
-                            final_url, host, pinned_ip = await resolve_and_validate_url(
-                                next_url, user_id=user_id
-                            )
-                            redirects_followed += 1
-                            continue
-
-                        cl_header = resp.headers.get("content-length")
-                        if cl_header and int(cl_header) > max_bytes:
-                            WEB_METRICS.web_fetch_rejections_total["size_exceeded"] += 1
-                            raise FetchRejectedError(f"Content-Length {cl_header} exceeds 10MB limit.")
-
-                        chunks: List[bytes] = []
-                        total_bytes = 0
-                        async for chunk in resp.aiter_bytes(chunk_size=65536):
-                            total_bytes += len(chunk)
-                            if total_bytes > max_bytes:
-                                WEB_METRICS.web_fetch_rejections_total["size_exceeded"] += 1
-                                raise FetchRejectedError("Streamed response exceeded 10MB limit.")
-                            chunks.append(chunk)
-
-                        raw_bytes = b"".join(chunks)
-                        raw_html = raw_bytes.decode("utf-8", errors="replace")
-                        break
-
+        raw_html = resp.text
+        final_url = resp.final_url
         fetch_method = "httpx"
-        # JS-rendered SPA fallback
+        # JS-rendered SPA fallback (disabled unless WEB_WORKER_PLAYWRIGHT_ENABLED)
         if (
             allow_playwright
             and settings.WEB_WORKER_PLAYWRIGHT_ENABLED
-            and status_code == 200
-            and len(raw_html.encode("utf-8")) < 5120
+            and len(resp.body) < 5120
             and "<main" not in raw_html.lower()
             and "<article" not in raw_html.lower()
         ):
@@ -304,14 +237,14 @@ class WebFetcher:
                 logger.warning(f"Playwright fallback failed for {final_url}: {pw_err}")
 
         latency_ms = (time.perf_counter() - t0) * 1000.0
-        WEB_METRICS.web_fetch_duration_seconds[host].append(round(latency_ms / 1000.0, 4))
+        WEB_METRICS.web_fetch_duration_seconds[resp.host].append(round(latency_ms / 1000.0, 4))
         chash = hashlib.sha256(raw_html.encode("utf-8")).hexdigest()
 
         return FetchedPage(
             url=url,
             final_url=final_url,
-            status=status_code,
-            content_type=content_type,
+            status=resp.status,
+            content_type=resp.content_type,
             raw_html=raw_html,
             fetch_method=fetch_method,
             fetch_latency_ms=round(latency_ms, 2),

@@ -129,7 +129,8 @@ class Settings(BaseSettings):
     WEB_WORKER_MAX_URLS_PER_QUERY: int = 5
     WEB_WORKER_MAX_FETCH_MB: int = 10
     WEB_WORKER_FETCH_TIMEOUT_S: float = 30.0
-    WEB_WORKER_PLAYWRIGHT_ENABLED: bool = True
+    # Off by default: browsers resolve DNS themselves, so their requests cannot be IP-pinned.
+    WEB_WORKER_PLAYWRIGHT_ENABLED: bool = False
     WEB_WORKER_PLAYWRIGHT_MAX_PER_INVOCATION: int = 1
     WEB_WORKER_RELEVANCE_FLOOR: float = 0.55
     WEB_WORKER_CREDIBILITY_FLOOR: float = 3.0

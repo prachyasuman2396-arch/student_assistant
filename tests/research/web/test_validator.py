@@ -2,6 +2,8 @@ import socket
 from datetime import datetime, timedelta, timezone
 from unittest.mock import patch
 import httpx
+
+from app.core.safe_http import SafeHttpClient
 import pytest
 
 from app.research.web.credibility import CredibilityScorer
@@ -36,22 +38,23 @@ async def test_validator_rejects_thin_error_page():
 
 
 @pytest.mark.asyncio
-async def test_fetcher_triggers_playwright_fallback_for_js_spa():
+async def test_fetcher_triggers_playwright_fallback_for_js_spa(monkeypatch):
+    from app.core.config import settings
+
+    monkeypatch.setattr(settings, "WEB_WORKER_PLAYWRIGHT_ENABLED", True)
     spa_shell = "<html><body><div id='root'></div><script src='/app.js'></script></body></html>"
     rendered_html = _make_html("Rendered dental guideline content. " * 100)
 
     def fake_transport(req: httpx.Request) -> httpx.Response:
         if "robots.txt" in str(req.url):
             return httpx.Response(200, text="User-agent: *\nAllow: /")
-        return httpx.Response(200, text=spa_shell)
+        return httpx.Response(200, text=spa_shell, headers={"content-type": "text/html"})
 
     async def fake_playwright(url: str) -> str:
         return rendered_html
 
     fetcher = WebFetcher(
-        http_client_factory=lambda pinned_ip, hostname, timeout: httpx.AsyncClient(
-            transport=httpx.MockTransport(fake_transport)
-        ),
+        safe_http=SafeHttpClient(transport=httpx.MockTransport(fake_transport)),
         playwright_fetcher=fake_playwright,
     )
     with patch("socket.getaddrinfo", return_value=[(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("93.184.216.34", 443))]):

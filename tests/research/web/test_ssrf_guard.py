@@ -1,6 +1,8 @@
 import socket
 from unittest.mock import patch
 import httpx
+
+from app.core.safe_http import SafeHttpClient
 import pytest
 
 from app.research.web.fetcher import SSRFBlockedError, WebFetcher, resolve_and_validate_url
@@ -42,40 +44,84 @@ async def test_ssrf_blocks_private_ip_in_redirect_target():
             return [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("93.184.216.34", port))]
         return [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("10.10.0.1", port))]
 
+    sent = []
+
     def fake_transport(request: httpx.Request) -> httpx.Response:
-        if "robots.txt" in str(request.url):
+        sent.append(request)
+        if request.url.path == "/robots.txt":
             return httpx.Response(200, text="User-agent: *\nAllow: /")
-        return httpx.Response(302, headers={"location": "https://10.10.0.1/internal"})
+        return httpx.Response(302, headers={"location": "https://internal.ada.org/admin"})
 
-    def client_factory(pinned_ip, hostname, timeout):
-        return httpx.AsyncClient(transport=httpx.MockTransport(fake_transport), follow_redirects=False)
-
-    fetcher = WebFetcher(http_client_factory=client_factory)
+    fetcher = WebFetcher(safe_http=SafeHttpClient(transport=httpx.MockTransport(fake_transport)))
     with patch("socket.getaddrinfo", side_effect=dns_side_effect):
         with pytest.raises(SSRFBlockedError, match="disallowed IP"):
             await fetcher.fetch("https://public.ada.org/guidelines", user_id="u1")
+    assert all(r.url.host == "93.184.216.34" for r in sent)  # nothing reached 10.10.0.1
 
 
 @pytest.mark.asyncio
-async def test_ssrf_blocks_dns_rebinding_attempt():
-    # First DNS lookup (robots) returns public IP; second lookup (actual fetch) rebinds to 127.0.0.1
-    call_counter = {"n": 0}
+async def test_ssrf_dns_rebinding_cannot_switch_target():
+    # A rebinding resolver: public on the first lookup, loopback afterwards.
+    calls = {"n": 0}
 
     def rebinding_dns(host, port, *args, **kwargs):
-        call_counter["n"] += 1
-        if call_counter["n"] == 1:
-            return [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("93.184.216.34", port))]
-        return [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("127.0.0.1", port))]
+        calls["n"] += 1
+        ip = "93.184.216.34" if calls["n"] == 1 else "127.0.0.1"
+        return [(socket.AF_INET, socket.SOCK_STREAM, 6, "", (ip, port))]
 
-    def client_factory(pinned_ip, hostname, timeout):
-        return httpx.AsyncClient(
-            transport=httpx.MockTransport(lambda req: httpx.Response(200, text="<html>ok</html>"))
-        )
+    sent = []
 
-    fetcher = WebFetcher(http_client_factory=client_factory)
+    def fake_transport(request: httpx.Request) -> httpx.Response:
+        sent.append(request)
+        if request.url.path == "/robots.txt":
+            return httpx.Response(200, text="User-agent: *\nAllow: /")
+        return httpx.Response(200, text="<html><main>ok</main></html>", headers={"content-type": "text/html"})
+
+    fetcher = WebFetcher(safe_http=SafeHttpClient(transport=httpx.MockTransport(fake_transport)))
     with patch("socket.getaddrinfo", side_effect=rebinding_dns):
-        with pytest.raises(SSRFBlockedError, match="disallowed IP"):
-            await fetcher.fetch("https://rebind.attacker.com/page", user_id="u1")
+        await fetcher.fetch("https://rebind.attacker.com/page", user_id="u1")
+
+    assert calls["n"] == 1  # resolved exactly once; robots.txt and page reuse the pinned IP
+    assert [r.url.host for r in sent] == ["93.184.216.34", "93.184.216.34"]
+    assert all(r.headers["host"] == "rebind.attacker.com" for r in sent)
+
+
+@pytest.mark.asyncio
+async def test_playwright_guard_aborts_requests_to_private_targets():
+    class FakeRoute:
+        def __init__(self, url):
+            self.request = type("R", (), {"url": url})()
+            self.outcome = None
+
+        async def abort(self, reason):
+            self.outcome = f"abort:{reason}"
+
+        async def continue_(self):
+            self.outcome = "continue"
+
+    def dns(host, port, *args, **kwargs):
+        ip = {"cdn.ada.org": "93.184.216.34"}.get(host, "169.254.169.254")
+        return [(socket.AF_INET, socket.SOCK_STREAM, 6, "", (ip, port))]
+
+    fetcher = WebFetcher(safe_http=SafeHttpClient())
+    routes = {u: FakeRoute(u) for u in [
+        "https://cdn.ada.org/app.js",
+        "https://metadata.attacker.com/latest/meta-data/",
+        "http://cdn.ada.org/plain.js",
+        "https://10.0.0.5/internal",
+        "data:image/png;base64,AAAA",
+    ]}
+    with patch("socket.getaddrinfo", side_effect=dns):
+        for route in routes.values():
+            await fetcher._guard_browser_request(route)
+
+    assert {u: r.outcome for u, r in routes.items()} == {
+        "https://cdn.ada.org/app.js": "continue",
+        "https://metadata.attacker.com/latest/meta-data/": "abort:blockedbyclient",
+        "http://cdn.ada.org/plain.js": "abort:blockedbyclient",
+        "https://10.0.0.5/internal": "abort:blockedbyclient",
+        "data:image/png;base64,AAAA": "continue",
+    }
 
 
 @pytest.mark.asyncio
@@ -91,9 +137,7 @@ async def test_ssrf_allows_https_public_host():
         return httpx.Response(200, text=html_body, headers={"content-type": "text/html"})
 
     fetcher = WebFetcher(
-        http_client_factory=lambda pinned_ip, hostname, timeout: httpx.AsyncClient(
-            transport=httpx.MockTransport(fake_transport)
-        )
+        safe_http=SafeHttpClient(transport=httpx.MockTransport(fake_transport))
     )
     with patch("socket.getaddrinfo", side_effect=public_dns):
         page = await fetcher.fetch("https://www.ada.org/guidelines", user_id="u1")

@@ -1,8 +1,8 @@
-import httpx
 from typing import Dict, Any, List, Optional, Callable, Awaitable
 from sqlalchemy.ext.asyncio import AsyncSession
 from app.mcp.schemas import MCPToolSchema, MCPToolCategory
 from app.mcp.security import MCPSecurityValidator
+from app.core.safe_http import SafeHttpClient
 from app.research.service import ResearchService
 from app.study.service import StudyService
 from app.rag.hybrid import HybridRetriever
@@ -19,7 +19,9 @@ class MCPToolRegistry:
     3. Study Tools
     4. Application Knowledge
     """
-    def __init__(self):
+    def __init__(self, safe_http: Optional[SafeHttpClient] = None):
+        # Every URL fetch goes through the hardened client (SSRF-safe, pinned DNS).
+        self._safe_http = safe_http or SafeHttpClient(max_bytes=1024 * 1024)
         self._tools: Dict[str, MCPToolSchema] = {}
         self._handlers: Dict[str, Callable[..., Awaitable[Any]]] = {}
         self._register_default_tools()
@@ -326,16 +328,11 @@ class MCPToolRegistry:
         return [a.model_dump() for a in articles]
 
     async def _handle_fetch_web_page(self, arguments: Dict[str, Any], **kwargs) -> Any:
-        url = arguments.get("url", "")
-        if not MCPSecurityValidator.validate_url_safe(url):
-            raise ValueError(f"URL violates SSRF safety policy: {url}")
-
-        async with httpx.AsyncClient(timeout=15.0, follow_redirects=True) as client:
-            resp = await client.get(url)
-            resp.raise_for_status()
-            text = resp.text[:4000]  # bounded extract
-            sanitized = MCPSecurityValidator.sanitize_output(text)
-            return {"url": url, "status_code": resp.status_code, "content_snippet": sanitized}
+        url = str(arguments.get("url", ""))
+        # Raises SSRFBlockedError / FetchRejectedError (both ValueError) on policy violations.
+        resp = await self._safe_http.get(url)
+        sanitized = MCPSecurityValidator.sanitize_output(resp.text[:4000])
+        return {"url": resp.final_url, "status_code": resp.status, "content_snippet": sanitized}
 
     async def _handle_get_source_metadata(self, arguments: Dict[str, Any], **kwargs) -> Any:
         doi = arguments.get("doi", "")

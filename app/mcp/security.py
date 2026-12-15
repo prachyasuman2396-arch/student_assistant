@@ -1,6 +1,4 @@
-import ipaddress
 import re
-import urllib.parse
 from typing import Dict, Any, List, Optional
 from collections import deque
 from app.mcp.schemas import MCPAuditLog
@@ -30,7 +28,7 @@ _GLOBAL_AUDIT_LOGS = deque(maxlen=1000)
 
 class MCPSecurityValidator:
     """
-    Enforces least-privilege tool execution, SSRF validation,
+    Enforces least-privilege tool execution (URL safety lives in app.core.safe_http),
     input sanitization, prompt injection defense, and auditing.
     """
 
@@ -38,38 +36,6 @@ class MCPSecurityValidator:
     def is_tool_allowed(tool_name: str, allowed_tools: Optional[set] = None) -> bool:
         allowlist = allowed_tools or DEFAULT_ALLOWED_TOOLS
         return tool_name in allowlist
-
-    @staticmethod
-    def validate_url_safe(url: str) -> bool:
-        """
-        SSRF Protection: Ensure URL is standard HTTP(S) and does not point to
-        internal/loopback addresses, metadata services (AWS 169.254.169.254), or local networks.
-        """
-        try:
-            parsed = urllib.parse.urlparse(url)
-            if parsed.scheme not in ("http", "https"):
-                return False
-
-            hostname = parsed.hostname
-            if not hostname:
-                return False
-
-            # Disallow localhost and special hostnames
-            if hostname.lower() in ("localhost", "127.0.0.1", "0.0.0.0", "::1", "metadata.google.internal"):
-                return False
-
-            # Check if IP address is private/reserved
-            try:
-                ip = ipaddress.ip_address(hostname)
-                if ip.is_private or ip.is_loopback or ip.is_link_local or ip.is_reserved:
-                    return False
-            except ValueError:
-                # Hostname is a domain name, not an IP literal
-                pass
-
-            return True
-        except Exception:
-            return False
 
     @staticmethod
     def sanitize_output(text: str) -> str:
