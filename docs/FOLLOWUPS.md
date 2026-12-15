@@ -12,14 +12,12 @@ Each entry names where it was found and which phase should own it.
   (strict xfail makes the suite fail as soon as they start passing).
 
 ### Real bugs reported by mypy (modules are in the mypy ignore list in `pyproject.toml`)
-- `app/graph/checkpoint.py:20`: calls `.setup()` on the async context manager returned by
-  `AsyncPostgresSaver.from_conn_string`, so it always falls back to `MemorySaver`. Owner: **Phase 2.4**.
+- ~~`app/graph/checkpoint.py:20`~~ fixed in Phase 2.4 (module replaced by `app/graph/runtime.py`).
 - `app/rag/embeddings.py:168`: reads `EmbedContentResponse.embedding`; the google-genai SDK exposes
   `.embeddings`. The Gemini embedding path likely always raises. Owner: **Phase 3.7** (single embedding config).
-- `app/llm/router.py:267,297`: iterates `async for` over a coroutine (streaming path). Verify against the real
-  client signatures. Owner: **Phase 2.1** (streaming through the graph).
-- `app/llm/groq_client.py:52`, `app/llm/gemini_client.py:53`: functions can fall off the end and return `None`.
-  Owner: **Phase 2.9** (router / provider health).
+- ~~`app/llm/router.py` async-for over a coroutine; Groq/Gemini `generate` falling off the end~~ fixed in
+  Phase 2; `app.graph.{nodes,routing,workflow}` and `app.llm.{router,groq_client,gemini_client}` are off the
+  mypy ignore list.
 - `app/memory/consolidation/jobs.py:784`: filters on `Base.user_id`, which does not exist on `Base`. Owner: **Phase 5.4**.
 - The remaining errors in the ignore list are typing gaps (untyped ORM rows, lazily loaded models).
   Owner: **Phase 9** (empty the ignore list, `mypy --strict` on `app/graph`, `app/rag`, `app/llm`).
@@ -53,3 +51,27 @@ Each entry names where it was found and which phase should own it.
   adversarial eval set for memory writes. Owner: **Phase 8**.
 - **Per-user daily token budget covers chat only.** Study, MCP and consolidation calls are bounded by
   the per-request budget and rate limits but not charged to the daily budget. Owner: **Phase 2.9**.
+
+## Found in Phase 2
+
+- **Study and MCP endpoints still build their own `LLMRouter` / `ResearchService` per call**
+  (`app/api/v1/study.py`, `app/mcp/registry.py`, default arguments in `StudyService`, `MemoryService`,
+  `QueryAnalyzer`, web planner/compressor). They do not share the circuit breaker. Inject
+  `GraphRuntime.router` / `.research_service`. Owner: **Phase 3/5** (whichever touches them first).
+- **Circuit breaker is per process.** Replicas learn about a provider outage independently. A shared
+  (Redis) breaker is possible but needs care around fail-open. Owner: **Phase 7**.
+- **Streamed tokens can repeat on retry.** If the final-writer task fails mid-stream with a retryable
+  error, its retry streams again; `message_end.answer` is correct but the live text may show the
+  partial attempt first. Emit a `reset` event before a retry, or buffer the final writer.
+  Owner: **Phase 2 follow-up / Phase 6 (frontend)**.
+- **Status events are emitted when a node finishes**, not when it starts (LangGraph `updates` mode).
+  Task-level `task_started` events cover the long step. Owner: frontend polish.
+- **Legacy graph and nodes remain** (`create_legacy_study_graph`, `classify_query`, `synthesize`, ...),
+  used only by older tests. Delete them with those tests. Owner: **Phase 9**.
+- **Grounding check is lexical**: it verifies that a cited source exists, not that it supports the
+  sentence. A claim-level (NLI or LLM-judge) check belongs with the evaluation work. Owner: **Phase 8**.
+- **Background memory updates run in-process** (Starlette background task) and are lost on restart.
+  Move to Celery if losing a memory write on deploy matters. Owner: **Phase 5**.
+- **Frontend shows status events by `message` only**; it could render per-task progress from
+  `task_id`/`worker`. Owner: **Phase 6**.
+

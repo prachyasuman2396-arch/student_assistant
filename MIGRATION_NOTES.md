@@ -1,5 +1,47 @@
 # Migration Notes
 
+## Agent graph (Phase 2): breaking and behavior changes
+
+No database migration. On first start the app creates LangGraph's checkpoint tables
+(`AsyncPostgresSaver.setup()`); the database user needs `CREATE` on its schema.
+
+### API
+- **Streaming chat now runs the full graph** (memory → planner → plan validator → orchestrator →
+  aggregator). SSE events are unchanged in name: `message_start`, `status`, `token`, `citation`,
+  `message_end`, `error`. New fields: `status` events carry `node` (graph node) or
+  `task_id`/`worker` (task progress, `status` = `task_started`/`task_finished`).
+  **`message_end.answer` is authoritative**: the aggregator can append notes or remove
+  unverifiable citations after tokens were streamed (the bundled UI already replaces the text).
+- Streaming and non-streaming return the same answer for the same input.
+- **`document_id` must belong to the caller**: 404 otherwise (guests cannot use documents).
+- `provider`/`model` are the real provider and model that wrote the answer (previously always
+  `"groq"` / `"multi-agent-orchestrated"`), or `null` if no model ran.
+- Answers may contain `[unverified citation removed]` where a citation did not match retrieved evidence.
+- Chat returns **503** ("starting up") if the graph runtime is not initialized.
+- Guests: a `conversation_id` that does not start with `guest-` is replaced with a new guest id.
+- Long-term memory is updated **after** the response (background task), so a memory written in
+  one turn may not be visible to a request that starts before that task finishes.
+
+### Configuration (new, all optional)
+- `AGENT_REQUEST_DEADLINE_SECONDS` (90): wall-clock budget for all tasks in one turn.
+- `HISTORY_TOKEN_BUDGET` (1500): conversation history given to the planner and workers.
+- `LLM_BREAKER_FAILURE_THRESHOLD` (3), `LLM_BREAKER_COOLDOWN_SECONDS` (30): provider circuit breaker.
+- `CHECKPOINT_POOL_SIZE` (10), `CHECKPOINT_CONNECT_TIMEOUT_SECONDS` (10): checkpointer pool.
+- **Production refuses to start** if the Postgres checkpointer cannot be set up.
+
+### Code
+- `app/graph/checkpoint.py` (`get_checkpointer`) is removed; use `app.graph.runtime`
+  (`graph_runtime()`, `get_runtime`, `db_scope()`).
+- The `memory_update` node is gone from the planner graph; call `DentalGraphNodes.update_memories`.
+- `ResultAggregator(router=...)`; `aggregate()` is now `async` and returns `provider`/`model`.
+- `PlannerAgent.generate_plan(history_context=...)` replaces the ignored `conversation_history`.
+- `BaseLLMClient.generate(..., json_schema=None)`; `stream_generate` is a plain method returning an
+  async iterator (implementations stay async generators).
+- `LLMRouter(breaker=...)`; `record_failure(provider, error=None)` (client errors do not count).
+  `_provider_health` is now a read-only view of the breaker.
+- `Task.max_retries` defaults to 1 (was 2); retries happen only when `TaskResult.retryable` is true.
+- `Orchestrator.execute_plan(plan, context, deadline_seconds=None, on_event=None)`.
+
 ## Security hardening (Phase 1): breaking and behavior changes
 
 Apply migration `009_user_token_version` (`alembic upgrade head`) before deploying.

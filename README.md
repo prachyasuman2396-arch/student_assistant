@@ -278,7 +278,7 @@ CI (`.github/workflows/ci.yml`) runs lint and type checks, the unit tests with a
 | `POST` | `/api/v1/conversations` | Create a new study session thread |
 | `GET` | `/api/v1/conversations` | List conversation threads for current student |
 | `GET` | `/api/v1/conversations/{id}/messages` | Retrieve message history of a conversation |
-| `POST` | `/api/v1/chat` | Send student query (supports text, PDF grounding, and SSE streaming) |
+| `POST` | `/api/v1/chat` | Send student query (supports text, PDF grounding, and SSE streaming). Every turn runs memory → planner → validator → orchestrator → aggregator; see "Chat streaming events" |
 | `POST` | `/api/v1/documents/upload` | Upload dental textbook / PDF for parsing and embedding |
 | `GET` | `/api/v1/documents` | List uploaded textbooks and processing status |
 | `DELETE` | `/api/v1/documents/{id}` | Delete document and remove chunk vectors |
@@ -312,6 +312,20 @@ curl -X POST "http://localhost:8000/api/v1/chat" \
     "stream": false
   }'
 ```
+
+### Chat streaming events
+
+With `"stream": true` the response is `text/event-stream`:
+
+| Event | Payload | When |
+|-------|---------|------|
+| `message_start` | `conversation_id` | first |
+| `status` | `node`, `message` | each graph node finishes (`memory_retrieval`, `planner`, `plan_validator`, `orchestrator`, `result_aggregator`) |
+| `status` | `status` (`task_started`/`task_finished`), `task_id`, `worker`, `message` | each planned task |
+| `token` | `token`, `provider`, `model` | answer text as it is written |
+| `citation` | `citations` | after the answer |
+| `message_end` | `answer`, `provider`, `model`, `latency_ms`, `citations` | last; `answer` is the final, grounded text |
+| `error` | `error`, `request_id` | on failure (generic message) |
 
 ### 3. Generate Board Exam MCQs
 ```bash
