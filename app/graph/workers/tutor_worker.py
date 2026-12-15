@@ -97,7 +97,8 @@ class TutorWorker(BaseWorker):
         ]
 
         try:
-            res = await self.router.execute_with_fallback(
+            text, provider, model = await self.generate_text(
+                self.router, task, context,
                 task_type=TaskType.RESEARCH_SYNTHESIS if has_evidence else TaskType.TUTOR,
                 messages=messages,
                 complexity=ComplexityLevel.HIGH if has_evidence else ComplexityLevel.MEDIUM,
@@ -108,7 +109,7 @@ class TutorWorker(BaseWorker):
                 task_id=task.task_id,
                 worker=self.name,
                 status=TaskStatus.COMPLETED,
-                output={"text": res.content, "provider": res.provider.value, "model": res.model},
+                output={"text": text, "provider": provider, "model": model},
                 citations=merged_citations,
                 execution_time_ms=(time.perf_counter() - start_time) * 1000.0,
             )

@@ -36,7 +36,8 @@ class DirectAnswerWorker(BaseWorker):
         ]
 
         try:
-            res = await self.router.execute_with_fallback(
+            text, provider, model = await self.generate_text(
+                self.router, task, context,
                 task_type=TaskType.CONVERSATION,
                 messages=messages,
                 complexity=ComplexityLevel.LOW,
@@ -47,7 +48,7 @@ class DirectAnswerWorker(BaseWorker):
                 task_id=task.task_id,
                 worker=self.name,
                 status=TaskStatus.COMPLETED,
-                output={"text": res.content, "provider": res.provider.value, "model": res.model},
+                output={"text": text, "provider": provider, "model": model},
                 execution_time_ms=(time.perf_counter() - start_time) * 1000.0,
             )
         except Exception as e:

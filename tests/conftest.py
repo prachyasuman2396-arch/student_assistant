@@ -90,4 +90,13 @@ def mock_gemini_client():
 
 @pytest.fixture
 def mock_router(mock_groq_client, mock_gemini_client):
-    return LLMRouter(groq_client=mock_groq_client, gemini_client=mock_gemini_client)
+    router = LLMRouter(groq_client=mock_groq_client, gemini_client=mock_gemini_client)
+
+    async def stream_via_execute(**kwargs):
+        # The final answer is produced through the streaming path; tests script
+        # execute_with_fallback, so stream whatever it returns as one token.
+        res = await router.execute_with_fallback(**kwargs)
+        yield {"token": res.content, "provider": res.provider.value, "model": res.model}
+
+    router.stream_with_fallback = stream_via_execute  # type: ignore[method-assign]
+    return router

@@ -1,5 +1,5 @@
 import abc
-from typing import Dict, Any
+from typing import Any, Dict, Optional, Tuple
 from app.graph.state import Task, TaskResult
 
 
@@ -39,3 +39,15 @@ class BaseWorker(abc.ABC):
             TaskResult: Standardized output, status, citations, error, and latency.
         """
         pass
+
+    @staticmethod
+    async def generate_text(router: Any, task: Any, context: Dict[str, Any], **llm_kwargs: Any) -> Tuple[str, Optional[str], Optional[str]]:
+        """LLM text for a task. The turn's final writer streams its tokens to the client
+        (app.graph.streaming); every other task makes a plain call."""
+        if context.get("final_writer_task_id") and task.task_id == context["final_writer_task_id"]:
+            from app.graph.streaming import stream_text
+
+            return await stream_text(router, **llm_kwargs)
+        res = await router.execute_with_fallback(**llm_kwargs)
+        return res.content, res.provider.value, res.model
+

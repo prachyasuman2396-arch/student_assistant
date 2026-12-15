@@ -14,7 +14,7 @@ from app.graph.routing import MAX_PLAN_REVISIONS
 from app.graph.planner import PlannerAgent
 from app.graph.validator import PlanValidator
 from app.graph.orchestrator import Orchestrator
-from app.graph.aggregator import ResultAggregator
+from app.graph.aggregator import ResultAggregator, pick_final_writer
 from app.graph.workers import (
     BaseWorker,
     RAGWorker,
@@ -95,7 +95,7 @@ class DentalGraphNodes:
         # Initialize core components
         self.planner = PlannerAgent(router=self.router)
         self.validator = PlanValidator()
-        self.aggregator = ResultAggregator()
+        self.aggregator = ResultAggregator(router=self.router)
 
         # Initialize workers
         self.workers: Dict[str, BaseWorker] = {
@@ -283,6 +283,7 @@ class DentalGraphNodes:
             "user_id": user_id,
             "conversation_id": state.get("conversation_id", ""),
             "turn_id": state.get("turn_id"),
+            "final_writer_task_id": pick_final_writer(plan),
             "document_id": document_id,
             "profile": state.get("profile"),
             "semantic_memories": state.get("semantic_memories", []),
@@ -316,10 +317,11 @@ class DentalGraphNodes:
         plan = ExecutionPlan.model_validate(plan_raw) if plan_raw else None
         results = [TaskResult.model_validate(r) for r in task_results_raw]
 
-        aggregation = self.aggregator.aggregate(
+        aggregation = await self.aggregator.aggregate(
             task_results=results,
             plan=plan,
-            original_query=last_query,
+            original_query=self._turn_query(state) or last_query,
+            final_writer_task_id=pick_final_writer(plan),
         )
 
         return {
@@ -329,8 +331,8 @@ class DentalGraphNodes:
             "study_artifacts": aggregation["study_artifacts"],
             "retrieved_chunks": aggregation["retrieved_chunks"],
             "research_sources": aggregation["research_sources"],
-            "selected_provider": "groq",
-            "selected_model": "multi-agent-orchestrated",
+            "selected_provider": aggregation["provider"],
+            "selected_model": aggregation["model"],
         }
 
     # =========================================================================
