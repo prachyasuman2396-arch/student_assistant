@@ -83,7 +83,6 @@ class RAGWorker(BaseWorker):
                     top_k=top_k_val,
                 )
 
-            import asyncio
             if asyncio.iscoroutine(call_res):
                 res = await call_res
             else:
