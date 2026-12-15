@@ -140,6 +140,8 @@ class Settings(BaseSettings):
     MAX_VISION_PAGES_PER_DOCUMENT: int = 25
     # Agent graph: overall time limit for executing a plan's tasks (remaining tasks are cancelled).
     AGENT_REQUEST_DEADLINE_SECONDS: float = 90.0
+    # Conversation history given to the planner and workers each turn (older turns are summarized).
+    HISTORY_TOKEN_BUDGET: int = 1500
 
     # LLM Providers
     DEFAULT_LLM_PROVIDER: str = "groq"

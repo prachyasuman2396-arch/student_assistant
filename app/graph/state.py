@@ -101,6 +101,8 @@ class AgentState(TypedDict, total=False):
     # Identifiers & Context
     turn_id: str  # one per request; per-turn channels are reset when it starts
     messages: List[Dict[str, Any]]
+    standalone_query: str  # the current question with references to earlier turns resolved
+    history_context: str   # token-budgeted summary of earlier turns
     user_id: str
     conversation_id: str
     document_id: Optional[str]

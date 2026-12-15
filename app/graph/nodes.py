@@ -11,7 +11,9 @@ from app.graph.state import (
 )
 from app.graph.metrics import GRAPH_METRICS
 from app.graph.routing import MAX_PLAN_REVISIONS
+from app.graph.history import build_history_context
 from app.graph.planner import PlannerAgent
+from app.rag.query_analysis import QueryAnalyzer
 from app.graph.validator import PlanValidator
 from app.graph.orchestrator import Orchestrator
 from app.graph.aggregator import ResultAggregator, pick_final_writer
@@ -94,6 +96,7 @@ class DentalGraphNodes:
 
         # Initialize core components
         self.planner = PlannerAgent(router=self.router)
+        self.query_analyzer = QueryAnalyzer(router=self.router)
         self.validator = PlanValidator()
         self.aggregator = ResultAggregator(router=self.router)
 
@@ -132,10 +135,21 @@ class DentalGraphNodes:
         messages = state.get("messages", [])
         user_id = state.get("user_id", "")
         last_query = messages[-1].get("content", "") if messages else ""
+        earlier = messages[:-1]
+
+        # Resolve follow-ups ("make MCQs on that") into a standalone question before
+        # anything searches or plans with it.
+        standalone = last_query
+        if earlier and last_query:
+            analysis = await self.query_analyzer.analyze_and_rewrite(
+                last_query, conversation_history=earlier, document_id=state.get("document_id")
+            )
+            standalone = analysis.standalone_query or last_query
+        history_context = build_history_context(earlier, settings.HISTORY_TOKEN_BUDGET)
 
         mem_svc = self._get_memory_service()
         trimmed_messages = mem_svc.trim_messages(messages, max_messages=12)
-        memory_bundle = await mem_svc.retrieve_memories_for_query(user_id=user_id, query=last_query)
+        memory_bundle = await mem_svc.retrieve_memories_for_query(user_id=user_id, query=standalone)
 
         # Always the profile as stored now, never one restored from an earlier turn's checkpoint.
         profile_data = memory_bundle.get("profile") or None
@@ -146,6 +160,8 @@ class DentalGraphNodes:
         return {
             **turn_reset_update(),
             "messages": trimmed_messages,
+            "standalone_query": standalone,
+            "history_context": history_context,
             "profile": profile_data,
             "semantic_memories": semantic_mems,
             "long_term_memories": semantic_mems,  # Legacy alias
@@ -161,15 +177,13 @@ class DentalGraphNodes:
     # =========================================================================
     async def plan_query(self, state: AgentState) -> Dict[str, Any]:
         """Analyzes query and dynamically decomposes it into an ExecutionPlan DAG."""
-        messages = state.get("messages", [])
-        last_query = messages[-1].get("content", "") if messages else ""
         document_id = state.get("document_id")
         profile = state.get("profile")
         revision_feedback = state.get("plan_validation_error")
 
         plan = await self.planner.generate_plan(
-            query=last_query,
-            conversation_history=messages,
+            query=self._turn_query(state),
+            history_context=state.get("history_context") or None,
             document_id=document_id,
             profile=profile,
             revision_feedback=revision_feedback,
@@ -279,7 +293,8 @@ class DentalGraphNodes:
             plan = self._fallback_plan(state, reason=error or "plan not marked valid")
 
         context = {
-            "query": last_query,
+            "query": self._turn_query(state) or last_query,
+            "history": state.get("history_context") or "",
             "user_id": user_id,
             "conversation_id": state.get("conversation_id", ""),
             "turn_id": state.get("turn_id"),

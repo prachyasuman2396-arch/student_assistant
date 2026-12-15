@@ -4,6 +4,7 @@ from typing import Any, Dict, List, Literal, Optional, get_args
 from pydantic import BaseModel, Field, ValidationError
 
 from app.graph.state import ExecutionPlan, Task, TaskStatus
+from app.prompts.fencing import fence, with_trust_policy
 from app.graph.validator import DEFAULT_MAX_TASKS, REGISTERED_WORKERS
 from app.llm.router import LLMRouter
 from app.llm.schemas import TaskType, ComplexityLevel, LLMMessage
@@ -101,7 +102,7 @@ class PlannerAgent:
     async def generate_plan(
         self,
         query: str,
-        conversation_history: Optional[List[Dict[str, str]]] = None,
+        history_context: Optional[str] = None,
         document_id: Optional[str] = None,
         profile: Optional[Dict[str, Any]] = None,
         revision_feedback: Optional[str] = None,
@@ -140,6 +141,11 @@ class PlannerAgent:
 
         # Build context
         context_parts = [f"Student Query: {clean_query}"]
+        if history_context:
+            context_parts.append(
+                "Earlier conversation (for context only; plan for the Student Query above):\n"
+                + fence("conversation_history", history_context, max_chars=8000)
+            )
         if document_id:
             context_parts.append(f"Uploaded Document ID available: {document_id}")
         if profile:
@@ -154,7 +160,7 @@ class PlannerAgent:
             )
 
         messages = [
-            LLMMessage(role="system", content=PLANNER_SYSTEM_PROMPT),
+            LLMMessage(role="system", content=with_trust_policy(PLANNER_SYSTEM_PROMPT)),
             LLMMessage(role="user", content="\n".join(context_parts)),
         ]
 

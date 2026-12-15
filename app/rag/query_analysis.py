@@ -57,7 +57,11 @@ class QueryAnalyzer:
             "the previous one", "above", "as mentioned", "why is that",
         ]
 
-        needs_rewriting = any(t in trimmed_query.lower() for t in context_triggers) or len(trimmed_query.split()) < 4
+        # Whole words/phrases only: a substring test treats "pulpitis" as containing "it".
+        low = trimmed_query.lower()
+        needs_rewriting = any(
+            re.search(rf"\b{re.escape(t)}\b", low) for t in context_triggers
+        ) or len(trimmed_query.split()) < 4
 
         if not needs_rewriting:
             return QueryAnalysisResult(

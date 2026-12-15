@@ -68,6 +68,11 @@ class TutorWorker(BaseWorker):
         context_block = student_context(profile, semantic_memories, episodic_memories)
         system_instruction = with_trust_policy(system_base)
 
+        history_block = (
+            "Earlier conversation (context only):\n" + fence("conversation_history", context["history"], max_chars=8000) + "\n\n"
+            if context.get("history") else ""
+        )
+
         if has_evidence:
             web_fence_note = (
                 "\n\nWEB EVIDENCE GUARDRAILS:\n"
@@ -80,6 +85,7 @@ class TutorWorker(BaseWorker):
             )
             prompt_content = (
                 (f"{context_block}\n\n" if context_block else "")
+                + history_block
                 + f"Student Question: {query}\n\n"
                 f"TASK GOAL: {task.description}\n\n"
                 f"EVIDENCE DOSSIER:\n" + "\n\n".join(evidence_sections) + web_fence_note + "\n\n"
@@ -88,6 +94,7 @@ class TutorWorker(BaseWorker):
         else:
             prompt_content = (
                 (f"{context_block}\n\n" if context_block else "")
+                + history_block
                 + f"Student Question: {query}\n\nTASK GOAL: {task.description}"
             )
 
