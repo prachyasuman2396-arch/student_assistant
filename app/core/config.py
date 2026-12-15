@@ -138,6 +138,8 @@ class Settings(BaseSettings):
     MAX_WEB_SUB_QUERIES: int = 4
     MAX_UPLOAD_PAGES: int = 600
     MAX_VISION_PAGES_PER_DOCUMENT: int = 25
+    # Agent graph: overall time limit for executing a plan's tasks (remaining tasks are cancelled).
+    AGENT_REQUEST_DEADLINE_SECONDS: float = 90.0
 
     # LLM Providers
     DEFAULT_LLM_PROVIDER: str = "groq"

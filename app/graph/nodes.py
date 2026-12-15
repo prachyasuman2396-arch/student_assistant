@@ -31,6 +31,7 @@ from app.llm.schemas import TaskType, ComplexityLevel, LLMMessage
 from app.prompts.classifier import CLASSIFICATION_SYSTEM_PROMPT
 from app.prompts.research import RESEARCH_SYNTHESIS_SYSTEM_PROMPT
 from app.research.service import ResearchService
+from app.core.config import settings
 from app.core.logging import logger
 
 
@@ -281,13 +282,16 @@ class DentalGraphNodes:
             "query": last_query,
             "user_id": user_id,
             "conversation_id": state.get("conversation_id", ""),
+            "turn_id": state.get("turn_id"),
             "document_id": document_id,
             "profile": state.get("profile"),
             "semantic_memories": state.get("semantic_memories", []),
             "episodic_memories": state.get("episodic_memories", []),
         }
 
-        results = await self.orchestrator.execute_plan(plan, context)
+        results = await self.orchestrator.execute_plan(
+            plan, context, deadline_seconds=settings.AGENT_REQUEST_DEADLINE_SECONDS
+        )
 
         serialized_results = [r.model_dump() for r in results]
         completed_ids = [r.task_id for r in results if r.status == TaskStatus.COMPLETED]

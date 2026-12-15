@@ -1,5 +1,6 @@
 import time
 from typing import Dict, Any, List
+from app.core.retry import is_retryable
 from app.prompts.fencing import fence, student_context, with_trust_policy
 from app.graph.workers.base import BaseWorker
 from app.graph.state import Task, TaskResult, TaskStatus
@@ -120,5 +121,6 @@ class TutorWorker(BaseWorker):
                 status=TaskStatus.FAILED,
                 output=None,
                 error=str(e),
+                retryable=is_retryable(e),
                 execution_time_ms=(time.perf_counter() - start_time) * 1000.0,
             )

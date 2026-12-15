@@ -2,6 +2,8 @@ import json
 import re
 import time
 from typing import Dict, Any, Optional, Callable
+from app.core.retry import is_retryable
+from app.core.idempotency import claim
 from app.prompts.fencing import fence, with_trust_policy
 from app.core import limits
 from app.graph.workers.base import BaseWorker
@@ -79,7 +81,8 @@ class FlashcardWorker(BaseWorker):
             rendered_text = "\n".join(formatted_lines)
 
             # Persist cards if factory is configured
-            if self.study_service_factory and user_id:
+            # At most once per task, even if the orchestrator retries it.
+            if self.study_service_factory and user_id and await claim(context.get("idempotency_key"), "flashcard_save"):
                 try:
                     svc = self.study_service_factory()
                     for it in items:
@@ -111,5 +114,6 @@ class FlashcardWorker(BaseWorker):
                 status=TaskStatus.FAILED,
                 output=None,
                 error=str(e),
+                retryable=is_retryable(e),
                 execution_time_ms=(time.perf_counter() - start_time) * 1000.0,
             )

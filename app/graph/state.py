@@ -21,7 +21,7 @@ class Task(BaseModel):
     input_mapping: Dict[str, Any] = Field(default_factory=dict, description="Parameters or upstream data keys needed by worker")
     status: TaskStatus = Field(default=TaskStatus.PENDING, description="Current execution status of this task")
     retry_count: int = Field(default=0, description="Number of times this task has been retried")
-    max_retries: int = Field(default=2, description="Maximum retry attempts allowed for this task")
+    max_retries: int = Field(default=1, description="Retries allowed for transient failures (timeouts, 429, 5xx)")
 
 
 class ExecutionPlan(BaseModel):
@@ -45,6 +45,7 @@ class TaskResult(BaseModel):
     citations: Dict[str, Any] = Field(default_factory=dict)
     error: Optional[str] = None
     execution_time_ms: float = 0.0
+    retryable: bool = False  # True only for transient failures (see app.core.retry)
 
 
 # Per-turn channels with reducers accumulate across turns of the same thread (the

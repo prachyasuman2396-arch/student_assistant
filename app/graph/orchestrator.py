@@ -1,190 +1,173 @@
 import asyncio
-from typing import Dict, Any, List, Set
-from app.graph.state import Task, TaskResult, TaskStatus, ExecutionPlan
-from app.graph.workers.base import BaseWorker
+import random
+import time
+from typing import Any, Awaitable, Callable, Dict, List, Optional, Set
+
 from app.core.logging import logger
+from app.core.retry import is_retryable
+from app.graph.metrics import GRAPH_METRICS
+from app.graph.state import ExecutionPlan, Task, TaskResult, TaskStatus
+from app.graph.workers.base import BaseWorker
+
+Sleep = Callable[[float], Awaitable[None]]
 
 
 class Orchestrator:
     """
-    Deterministic dependency-aware task orchestrator.
-    Schedules and dispatches independent tasks concurrently, tracks task lifecycle states,
-    propagates upstream outputs to dependent workers, detects blocked tasks, and handles retries.
-    This component is strictly algorithmic Python logic and contains NO LLM calls.
+    Deterministic DAG scheduler (no LLM calls).
+
+    - A task starts as soon as its own dependencies have completed (not in waves).
+    - Dependents of a failed or blocked task are blocked and never run.
+    - An optional overall deadline cancels in-flight tasks and blocks the rest.
+    - Cancellation of the caller (client disconnect) cancels every in-flight task.
+    - Only transient failures (timeouts, 429, 5xx) are retried, with jittered backoff.
+    - Each task gets an idempotency key (conversation:turn:task) so side-effecting workers
+      can make retries at-most-once.
     """
 
     def __init__(
         self,
         workers: Dict[str, BaseWorker],
         max_concurrency: int = 5,
-        default_max_retries: int = 2,
+        default_max_retries: int = 1,
         task_timeout_seconds: float = 60.0,
+        retry_base_delay: float = 0.5,
+        sleep: Sleep = asyncio.sleep,
     ):
         self.workers = workers
         self.max_concurrency = max_concurrency
         self.default_max_retries = default_max_retries
         self.task_timeout_seconds = task_timeout_seconds
+        self.retry_base_delay = retry_base_delay
+        self._sleep = sleep
+
+    @staticmethod
+    def idempotency_key(context: Dict[str, Any], task: Task) -> Optional[str]:
+        conversation, turn = context.get("conversation_id"), context.get("turn_id")
+        if not conversation or not turn:
+            return None
+        return f"{conversation}:{turn}:{task.task_id}"
 
     async def execute_plan(
         self,
         plan: ExecutionPlan,
         context: Dict[str, Any],
+        deadline_seconds: Optional[float] = None,
+        on_event: Optional[Callable[[Dict[str, Any]], None]] = None,
     ) -> List[TaskResult]:
-        """
-        Executes an ExecutionPlan DAG to completion or block state.
-        Dispatches all independent tasks in parallel waves.
-        """
-        tasks_map: Dict[str, Task] = {t.task_id: t for t in plan.tasks}
-        task_results: Dict[str, TaskResult] = {}
-        completed_ids: Set[str] = set()
-        failed_ids: Set[str] = set()
-        blocked_ids: Set[str] = set()
-        dispatched_ids: Set[str] = set()
-
+        tasks = {t.task_id: t for t in plan.tasks}
+        results: Dict[str, TaskResult] = {}
+        completed: Set[str] = set()
+        running: Dict["asyncio.Task[TaskResult]", str] = {}
         semaphore = asyncio.Semaphore(self.max_concurrency)
+        deadline = time.monotonic() + deadline_seconds if deadline_seconds else None
+        emit = on_event or (lambda _event: None)
 
-        while True:
-            # 1. Identify blocked tasks (any dependency failed or blocked)
-            newly_blocked = False
-            for tid, task in tasks_map.items():
-                if task.status == TaskStatus.PENDING:
-                    if any(dep in failed_ids or dep in blocked_ids for dep in task.dependencies):
-                        task.status = TaskStatus.BLOCKED
-                        blocked_ids.add(tid)
-                        newly_blocked = True
-                        task_results[tid] = TaskResult(
-                            task_id=tid,
-                            worker=task.worker,
-                            status=TaskStatus.BLOCKED,
-                            output=None,
-                            error=f"Blocked: Upstream dependency failed in {task.dependencies}.",
-                        )
-                        logger.warning(f"Task '{tid}' marked as BLOCKED due to upstream failure.")
+        def settled(tid: str) -> bool:
+            return tid in results
 
-            # 2. Identify executable tasks
-            # Status is PENDING and all dependencies are in completed_ids
-            executable_tasks: List[Task] = []
-            for tid, task in tasks_map.items():
-                if task.status == TaskStatus.PENDING and tid not in dispatched_ids:
-                    if all(dep in completed_ids for dep in task.dependencies):
-                        executable_tasks.append(task)
+        def block_unrunnable() -> None:
+            changed = True
+            while changed:
+                changed = False
+                for tid, task in tasks.items():
+                    if settled(tid) or tid in running.values():
+                        continue
+                    bad = [d for d in task.dependencies if settled(d) and d not in completed]
+                    if bad:
+                        results[tid] = self._blocked(task, f"Blocked: upstream task(s) {bad} did not complete.")
+                        changed = True
 
-            # If no tasks are executable, check termination
-            if not executable_tasks:
-                all_done = all(
-                    t.status in (TaskStatus.COMPLETED, TaskStatus.FAILED, TaskStatus.BLOCKED)
-                    for t in tasks_map.values()
-                )
-                if all_done:
-                    break
-                # If there are still pending tasks but none can be executed and no active workers, break deadlock
-                if not newly_blocked:
-                    for tid, task in tasks_map.items():
-                        if task.status == TaskStatus.PENDING:
-                            task.status = TaskStatus.BLOCKED
-                            blocked_ids.add(tid)
-                            task_results[tid] = TaskResult(
-                                task_id=tid,
-                                worker=task.worker,
-                                status=TaskStatus.BLOCKED,
-                                output=None,
-                                error="Deadlock detected: unresolved dependencies.",
-                            )
+        def start_ready() -> None:
+            for tid, task in tasks.items():
+                if settled(tid) or tid in running.values():
+                    continue
+                if all(d in completed for d in task.dependencies):
+                    upstream = {d: results[d] for d in task.dependencies}
+                    task_ctx = {**context, "upstream_results": upstream,
+                                "idempotency_key": self.idempotency_key(context, task)}
+                    job = asyncio.create_task(self._run_task(task, task_ctx, semaphore))
+                    running[job] = tid
+                    emit({"event": "task_started", "task_id": tid, "worker": task.worker})
+
+        try:
+            while True:
+                block_unrunnable()
+                start_ready()
+                if not running:
+                    for tid, task in tasks.items():  # anything left can never run
+                        if not settled(tid):
+                            results[tid] = self._blocked(task, "Blocked: unresolved dependencies.")
                     break
 
-            # 3. Dispatch ready tasks concurrently
-            async def run_single_task(task_to_run: Task) -> TaskResult:
-                async with semaphore:
-                    task_to_run.status = TaskStatus.RUNNING
-                    dispatched_ids.add(task_to_run.task_id)
-
-                    worker = self.workers.get(task_to_run.worker)
-                    if not worker:
-                        task_to_run.status = TaskStatus.FAILED
-                        return TaskResult(
-                            task_id=task_to_run.task_id,
-                            worker=task_to_run.worker,
-                            status=TaskStatus.FAILED,
-                            error=f"Unregistered worker '{task_to_run.worker}'.",
+                timeout = None if deadline is None else max(deadline - time.monotonic(), 0)
+                done, _ = await asyncio.wait(running.keys(), timeout=timeout, return_when=asyncio.FIRST_COMPLETED)
+                if not done:  # deadline reached
+                    GRAPH_METRICS.deadline_exceeded += 1
+                    for job, tid in list(running.items()):
+                        job.cancel()
+                        results[tid] = TaskResult(
+                            task_id=tid, worker=tasks[tid].worker, status=TaskStatus.FAILED,
+                            error=f"Stopped: the request time limit ({deadline_seconds}s) was reached.",
                         )
+                    await asyncio.gather(*running.keys(), return_exceptions=True)
+                    GRAPH_METRICS.tasks_cancelled += len(running)
+                    running.clear()
+                    for tid, task in tasks.items():
+                        if not settled(tid):
+                            results[tid] = self._blocked(task, "Blocked: the request time limit was reached.")
+                    break
 
-                    # Pass upstream task results
-                    task_ctx = {
-                        **context,
-                        "upstream_results": {
-                            dep_id: task_results[dep_id]
-                            for dep_id in task_to_run.dependencies
-                            if dep_id in task_results
-                        },
-                    }
+                for job in done:
+                    tid = running.pop(job)
+                    result = job.result()
+                    results[tid] = result
+                    if result.status == TaskStatus.COMPLETED:
+                        completed.add(tid)
+                    emit({"event": "task_finished", "task_id": tid, "worker": tasks[tid].worker,
+                          "status": result.status.value})
+        finally:
+            if running:  # caller cancelled (client disconnect) or an unexpected error
+                for job in running:
+                    job.cancel()
+                await asyncio.gather(*running.keys(), return_exceptions=True)
+                GRAPH_METRICS.tasks_cancelled += len(running)
 
-                    # Execute with bounded retries and timeout
-                    attempts = 0
-                    max_attempts = getattr(task_to_run, "max_retries", self.default_max_retries) + 1
+        return [results[t.task_id] for t in plan.tasks if t.task_id in results]
 
-                    while attempts < max_attempts:
-                        attempts += 1
-                        try:
-                            logger.info(
-                                f"[Orchestrator] Executing task '{task_to_run.task_id}' "
-                                f"with worker '{task_to_run.worker}' (attempt {attempts}/{max_attempts})"
-                            )
-                            result = await asyncio.wait_for(
-                                worker.execute(task_to_run, task_ctx),
-                                timeout=self.task_timeout_seconds,
-                            )
-                            if result.status == TaskStatus.COMPLETED:
-                                task_to_run.status = TaskStatus.COMPLETED
-                                return result
-                            else:
-                                logger.warning(
-                                    f"[Orchestrator] Task '{task_to_run.task_id}' returned non-completed status: "
-                                    f"{result.status} (error: {result.error})"
-                                )
-                        except asyncio.TimeoutError:
-                            logger.warning(
-                                f"[Orchestrator] Task '{task_to_run.task_id}' timed out after {self.task_timeout_seconds}s"
-                            )
-                            result = TaskResult(
-                                task_id=task_to_run.task_id,
-                                worker=task_to_run.worker,
-                                status=TaskStatus.FAILED,
-                                error=f"Task timed out after {self.task_timeout_seconds}s",
-                            )
-                        except Exception as e:
-                            logger.error(
-                                f"[Orchestrator] Task '{task_to_run.task_id}' error: {e}",
-                                exc_info=True,
-                            )
-                            result = TaskResult(
-                                task_id=task_to_run.task_id,
-                                worker=task_to_run.worker,
-                                status=TaskStatus.FAILED,
-                                error=str(e),
-                            )
+    @staticmethod
+    def _blocked(task: Task, reason: str) -> TaskResult:
+        logger.warning(f"Task '{task.task_id}' {reason}")
+        return TaskResult(task_id=task.task_id, worker=task.worker, status=TaskStatus.BLOCKED, error=reason)
 
-                    # Exhausted attempts
-                    task_to_run.status = TaskStatus.FAILED
-                    return result
+    async def _run_task(self, task: Task, ctx: Dict[str, Any], semaphore: asyncio.Semaphore) -> TaskResult:
+        worker = self.workers.get(task.worker)
+        if worker is None:
+            return TaskResult(task_id=task.task_id, worker=task.worker, status=TaskStatus.FAILED,
+                              error=f"Unregistered worker '{task.worker}'.")
 
-            # Run batch of ready tasks concurrently
-            wave_results = await asyncio.gather(
-                *(run_single_task(t) for t in executable_tasks),
-                return_exceptions=False,
-            )
+        max_attempts = max(task.max_retries if task.max_retries is not None else self.default_max_retries, 0) + 1
+        result: Optional[TaskResult] = None
+        async with semaphore:
+            for attempt in range(1, max_attempts + 1):
+                try:
+                    result = await asyncio.wait_for(worker.execute(task, ctx), timeout=self.task_timeout_seconds)
+                except asyncio.TimeoutError:
+                    result = TaskResult(task_id=task.task_id, worker=task.worker, status=TaskStatus.FAILED,
+                                        error=f"Task timed out after {self.task_timeout_seconds}s", retryable=True)
+                except asyncio.CancelledError:
+                    raise
+                except Exception as exc:
+                    logger.error(f"[Orchestrator] Task '{task.task_id}' raised: {exc!r}", exc_info=True)
+                    result = TaskResult(task_id=task.task_id, worker=task.worker, status=TaskStatus.FAILED,
+                                        error=str(exc), retryable=is_retryable(exc))
 
-            # Update tracking states
-            for res in wave_results:
-                task_results[res.task_id] = res
-                if res.status == TaskStatus.COMPLETED:
-                    completed_ids.add(res.task_id)
-                else:
-                    failed_ids.add(res.task_id)
+                if result.status == TaskStatus.COMPLETED or not result.retryable or attempt == max_attempts:
+                    break
+                GRAPH_METRICS.task_retries[task.worker] += 1
+                delay = self.retry_base_delay * (2 ** (attempt - 1)) * random.uniform(0.5, 1.5)
+                logger.warning(f"[Orchestrator] Retrying task '{task.task_id}' in {delay:.2f}s: {result.error}")
+                await self._sleep(delay)
 
-        # Return results ordered by task_id appearance in plan
-        ordered_results = [
-            task_results[t.task_id]
-            for t in plan.tasks
-            if t.task_id in task_results
-        ]
-        return ordered_results
+        assert result is not None
+        return result

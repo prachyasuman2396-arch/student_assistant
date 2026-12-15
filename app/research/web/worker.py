@@ -3,6 +3,8 @@ from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.retry import is_retryable
+from app.core.idempotency import claim
 from app.core import limits
 from app.core.config import settings
 from app.core.logging import logger
@@ -65,13 +67,15 @@ class WebWorker(BaseWorker):
     def name(self) -> str:
         return "web"
 
-    async def _check_and_increment_daily_cap(self, user_id: str) -> None:
+    async def _check_and_increment_daily_cap(self, user_id: str, idempotency_key: Optional[str] = None) -> None:
         """Count one invocation against the user's daily cap. Callers without a user id
-        share one "anonymous" bucket instead of bypassing the cap. Raises
-        CounterStoreUnavailable if the store is down (fail closed)."""
+        share one "anonymous" bucket instead of bypassing the cap. A retried task (same
+        idempotency key) is counted once. Raises CounterStoreUnavailable if the store is
+        down (fail closed)."""
         today = datetime.now(timezone.utc).strftime("%Y-%m-%d")
         key = f"web:daily_cap:{user_id or 'anonymous'}:{today}"
-        count = await self.counter_store.incr(key, 1, 2 * 86400)
+        first = await claim(idempotency_key, "web_cap", self.counter_store)
+        count = await self.counter_store.incr(key, 1 if first else 0, 2 * 86400)
         if count > settings.WEB_WORKER_PER_USER_DAILY_CAP:
             raise WebDailyCapExceededError(
                 f"Daily web worker cap ({settings.WEB_WORKER_PER_USER_DAILY_CAP}) exceeded."
@@ -85,11 +89,12 @@ class WebWorker(BaseWorker):
         conversation_id: str = "",
         preferred_language: str = "en",
         sub_queries: Optional[List[str]] = None,
+        idempotency_key: Optional[str] = None,
     ) -> WebEvidenceResult:
         if not settings.WEB_WORKER_ENABLED:
             return WebEvidenceResult()
 
-        await self._check_and_increment_daily_cap(user_id)
+        await self._check_and_increment_daily_cap(user_id, idempotency_key)
         WEB_METRICS.web_worker_invocations_total[user_id] += 1
 
         planned_sub_queries = sub_queries or await self.query_planner.decompose(query)
@@ -210,6 +215,7 @@ class WebWorker(BaseWorker):
                 conversation_id=conversation_id,
                 preferred_language=pref_lang,
                 sub_queries=sub_queries,
+                idempotency_key=context.get("idempotency_key"),
             )
 
             web_citations = [
@@ -267,5 +273,6 @@ class WebWorker(BaseWorker):
                 worker=self.name,
                 status=TaskStatus.FAILED,
                 error=str(e),
+                retryable=is_retryable(e),
                 execution_time_ms=(time.perf_counter() - t0) * 1000.0,
             )

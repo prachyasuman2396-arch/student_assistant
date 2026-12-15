@@ -1,6 +1,7 @@
 import time
 import asyncio
 from typing import Dict, Any, Optional, Callable
+from app.core.retry import is_retryable
 from app.core import limits
 from app.graph.workers.base import BaseWorker
 from app.graph.state import Task, TaskResult, TaskStatus
@@ -143,5 +144,6 @@ class RAGWorker(BaseWorker):
                 status=TaskStatus.FAILED,
                 output=None,
                 error=str(e),
+                retryable=is_retryable(e),
                 execution_time_ms=(time.perf_counter() - start_time) * 1000.0,
             )
