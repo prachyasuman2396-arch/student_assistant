@@ -35,3 +35,32 @@ async def test_mcp_fetch_web_page_blocks_before_connecting(url):
     registry = MCPToolRegistry()
     with pytest.raises(ValueError, match="(?i)ssrf"):
         await registry._handle_fetch_web_page({"url": url})
+
+
+async def test_mcp_tool_failures_do_not_leak_internals():
+    from unittest.mock import AsyncMock, patch
+
+    from app.mcp.client import MCPClientManager
+    from app.mcp.schemas import MCPToolCallRequest
+
+    client = MCPClientManager()
+    req = MCPToolCallRequest(tool_name="generate_quiz", arguments={"topic": "ATP", "num_questions": 1})
+    boom = RuntimeError("asyncpg: password authentication failed for user postgres at 10.0.0.5")
+    with patch.object(client.registry, "_handle_generate_quiz", AsyncMock(side_effect=boom)):
+        res = await client.invoke_tool(request=req, user_id="student-1", session=AsyncMock())
+    assert res.success is False
+    assert "asyncpg" not in res.error and "10.0.0.5" not in res.error
+    assert "request ID" in res.error
+
+
+async def test_mcp_ssrf_refusal_is_reported_as_policy_violation():
+    from unittest.mock import AsyncMock
+
+    from app.mcp.client import MCPClientManager
+    from app.mcp.schemas import MCPToolCallRequest
+
+    client = MCPClientManager()
+    req = MCPToolCallRequest(tool_name="fetch_web_page", arguments={"url": "https://169.254.169.254/latest/"})
+    res = await client.invoke_tool(request=req, user_id="student-1", session=AsyncMock())
+    assert res.success is False
+    assert res.error.startswith("Security Policy Violation") and "169.254.169.254" in res.error

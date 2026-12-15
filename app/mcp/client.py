@@ -1,6 +1,8 @@
 import time
 from typing import List, Optional
 from sqlalchemy.ext.asyncio import AsyncSession
+from app.core.request_context import public_error_detail
+from app.core.safe_http import FetchRejectedError, SSRFBlockedError
 from app.mcp.schemas import (
     MCPToolSchema,
     MCPToolCategory,
@@ -116,9 +118,15 @@ class MCPClientManager:
                 error=error_str,
             )
 
+            # Only policy refusals are meant for the caller; anything else may carry internals.
+            public = (
+                f"Security Policy Violation: {error_str}"
+                if isinstance(e, (SSRFBlockedError, FetchRejectedError))
+                else public_error_detail()
+            )
             return MCPToolResult(
                 tool_name=tool_name,
                 success=False,
-                error=error_str,
+                error=public,
                 latency_ms=round(latency_ms, 2),
             )
