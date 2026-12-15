@@ -1,5 +1,6 @@
 from datetime import datetime
 from typing import Any, Dict, Optional
+from app.core.rate_limit import RateLimit
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel
 from sqlalchemy import and_, select
@@ -147,7 +148,10 @@ async def consolidation_status(
     }
 
 
-@router.post("/consolidation/run")
+@router.post(
+    "/consolidation/run",
+    dependencies=[Depends(RateLimit("consolidation", per_user="RATE_LIMIT_CONSOLIDATION_PER_HOUR_USER", window_seconds=3600))],
+)
 async def trigger_consolidation(
     req: RunConsolidationRequest,
     current_user: User = Depends(get_current_user),

@@ -1,12 +1,12 @@
-import inspect
 from typing import Optional
-from fastapi import Depends, HTTPException, Request, status
+from fastapi import Depends, HTTPException, status
 from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
 from sqlalchemy.ext.asyncio import AsyncSession
 from app.db.session import get_db
 from app.db.models.user import User
 from app.db.repositories.user_repo import UserRepository
 from app.core.security import decode_access_token
+from app.core.config import settings
 
 security_scheme = HTTPBearer(auto_error=False)
 
@@ -43,22 +43,23 @@ async def get_current_user(
 
 
 async def get_optional_current_user(
-    request: Request,
     credentials: Optional[HTTPAuthorizationCredentials] = Depends(security_scheme),
     session: AsyncSession = Depends(get_db),
 ) -> Optional[User]:
-    """Optional auth dependency for endpoints that support both authenticated and guest sessions."""
-    override = request.app.dependency_overrides.get(get_current_user)
-    if override is not None:
-        res = override()
-        return await res if inspect.isawaitable(res) else res
+    """The user for a valid token, or None when no token is sent. An invalid token is a 401."""
     if not credentials:
         return None
-    payload = decode_access_token(credentials.credentials)
-    if not payload or "sub" not in payload:
-        return None
-    repo = UserRepository(session)
-    user = await repo.get_by_id(payload["sub"])
-    if not user or not user.is_active:
-        return None
+    return await get_current_user(credentials=credentials, session=session)
+
+
+async def get_chat_user(
+    user: Optional[User] = Depends(get_optional_current_user),
+) -> Optional[User]:
+    """Chat requires sign-in unless guest mode is explicitly enabled."""
+    if user is None and not settings.GUEST_CHAT_ENABLED:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Please sign in to use the assistant.",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
     return user

@@ -3,9 +3,11 @@ from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core import limits
 from app.core.config import settings
 from app.core.logging import logger
 from app.core.observability import traceable
+from app.core.rate_limit import CounterStore, get_counter_store
 from app.graph.state import Task, TaskResult, TaskStatus
 from app.graph.workers.base import BaseWorker
 from app.llm.router import LLMRouter
@@ -26,7 +28,6 @@ class WebDailyCapExceededError(RuntimeError):
 
 
 # In-memory daily counter fallback keyed by (user_id, YYYY-MM-DD)
-_DAILY_INVOCATIONS: Dict[str, int] = {}
 
 
 class WebWorker(BaseWorker):
@@ -47,6 +48,7 @@ class WebWorker(BaseWorker):
         query_planner: Optional[WebQueryPlanner] = None,
         session: Optional[AsyncSession] = None,
         redis_client=None,
+        counter_store: Optional[CounterStore] = None,
     ):
         self.router = router or LLMRouter()
         self.search_provider = search_provider or get_search_provider()
@@ -56,38 +58,24 @@ class WebWorker(BaseWorker):
         self.corroborator = corroborator or WebCorroborator()
         self.cache = cache or WebCache(session=session, redis_client=redis_client)
         self.query_planner = query_planner or WebQueryPlanner(router=self.router)
+        # Shared (Redis) counters: the daily cap must hold across processes and replicas.
+        self.counter_store = counter_store or get_counter_store()
 
     @property
     def name(self) -> str:
         return "web"
 
     async def _check_and_increment_daily_cap(self, user_id: str) -> None:
-        if not user_id:
-            return
+        """Count one invocation against the user's daily cap. Callers without a user id
+        share one "anonymous" bucket instead of bypassing the cap. Raises
+        CounterStoreUnavailable if the store is down (fail closed)."""
         today = datetime.now(timezone.utc).strftime("%Y-%m-%d")
-        key = f"web:daily_cap:{user_id}:{today}"
-
-        if self.cache.redis is not None:
-            try:
-                count = await self.cache.redis.incr(key)
-                if count == 1:
-                    await self.cache.redis.expire(key, 86400)
-                if count > settings.WEB_WORKER_PER_USER_DAILY_CAP:
-                    raise WebDailyCapExceededError(
-                        f"Daily web worker cap ({settings.WEB_WORKER_PER_USER_DAILY_CAP}) exceeded for user {user_id}."
-                    )
-                return
-            except WebDailyCapExceededError:
-                raise
-            except Exception:
-                pass
-
-        current = _DAILY_INVOCATIONS.get(key, 0) + 1
-        if current > settings.WEB_WORKER_PER_USER_DAILY_CAP:
+        key = f"web:daily_cap:{user_id or 'anonymous'}:{today}"
+        count = await self.counter_store.incr(key, 1, 2 * 86400)
+        if count > settings.WEB_WORKER_PER_USER_DAILY_CAP:
             raise WebDailyCapExceededError(
-                f"Daily web worker cap ({settings.WEB_WORKER_PER_USER_DAILY_CAP}) exceeded for user {user_id}."
+                f"Daily web worker cap ({settings.WEB_WORKER_PER_USER_DAILY_CAP}) exceeded."
             )
-        _DAILY_INVOCATIONS[key] = current
 
     @traceable(name="web:worker_run", run_type="chain")
     async def run(
@@ -210,7 +198,7 @@ class WebWorker(BaseWorker):
     async def execute(self, task: Task, context: Dict[str, Any]) -> TaskResult:
         t0 = time.perf_counter()
         query = task.input_mapping.get("query") or context.get("query") or task.description
-        sub_queries = task.input_mapping.get("sub_queries")
+        sub_queries = limits.web_sub_queries(task.input_mapping.get("sub_queries"))
         user_id = context.get("user_id", "")
         conversation_id = context.get("conversation_id", "")
         pref_lang = (context.get("profile") or {}).get("preferred_language", "en")

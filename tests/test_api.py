@@ -3,7 +3,7 @@ import io
 from httpx import AsyncClient, ASGITransport
 from unittest.mock import AsyncMock, patch, MagicMock
 from app.main import app
-from app.api.dependencies import get_current_user, get_db
+from app.api.dependencies import get_chat_user, get_current_user, get_db
 from app.db.models.user import User
 
 
@@ -66,6 +66,7 @@ async def test_auth_me_protected_endpoint(test_user):
 @pytest.mark.asyncio
 async def test_chat_endpoint_invocation(test_user):
     app.dependency_overrides[get_current_user] = lambda: test_user
+    app.dependency_overrides[get_chat_user] = lambda: test_user
     mock_db = AsyncMock()
     app.dependency_overrides[get_db] = lambda: mock_db
 

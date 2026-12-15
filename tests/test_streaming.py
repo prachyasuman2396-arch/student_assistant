@@ -3,7 +3,7 @@ import json
 from unittest.mock import AsyncMock, patch
 from httpx import AsyncClient, ASGITransport
 from app.main import app
-from app.api.dependencies import get_current_user, get_db
+from app.api.dependencies import get_chat_user, get_current_user, get_db
 from app.db.models.user import User
 from app.db.models.conversation import Conversation
 from app.db.repositories.conversation_repo import ConversationRepository
@@ -25,6 +25,7 @@ def streaming_student():
 @pytest.mark.asyncio
 async def test_sse_streaming_protocol_and_persistence(streaming_student):
     app.dependency_overrides[get_current_user] = lambda: streaming_student
+    app.dependency_overrides[get_chat_user] = lambda: streaming_student
     mock_db = AsyncMock()
     app.dependency_overrides[get_db] = lambda: mock_db
 
@@ -116,6 +117,7 @@ async def test_streaming_utf8_multibyte_boundaries():
 @pytest.mark.asyncio
 async def test_streaming_error_handling(streaming_student):
     app.dependency_overrides[get_current_user] = lambda: streaming_student
+    app.dependency_overrides[get_chat_user] = lambda: streaming_student
     mock_db = AsyncMock()
     app.dependency_overrides[get_db] = lambda: mock_db
 

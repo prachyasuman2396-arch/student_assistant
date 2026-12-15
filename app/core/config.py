@@ -68,6 +68,35 @@ class Settings(BaseSettings):
     JWT_ALGORITHM: str = "HS256"
     ACCESS_TOKEN_EXPIRE_MINUTES: int = 1440  # 24 hours
 
+    # Abuse protection (Redis-backed; see app/core/rate_limit.py)
+    REDIS_URL: str = "redis://redis:6379/0"
+    TRUST_PROXY_HEADERS: bool = False  # only behind a proxy that overwrites X-Forwarded-For
+    GUEST_CHAT_ENABLED: bool = False   # anonymous chat; tightly IP-limited when on
+    RATE_LIMIT_CHAT_PER_MINUTE_USER: int = 20
+    RATE_LIMIT_CHAT_PER_MINUTE_IP: int = 60
+    RATE_LIMIT_GUEST_CHAT_PER_HOUR_IP: int = 10
+    RATE_LIMIT_AUTH_PER_MINUTE_IP: int = 10
+    RATE_LIMIT_UPLOAD_PER_HOUR_USER: int = 20
+    RATE_LIMIT_STUDY_PER_MINUTE_USER: int = 30
+    RATE_LIMIT_MCP_PER_MINUTE_USER: int = 30
+    RATE_LIMIT_WEB_RESEARCH_PER_MINUTE_USER: int = 10
+    RATE_LIMIT_CONSOLIDATION_PER_HOUR_USER: int = 5
+    LOGIN_MAX_FAILURES: int = 5
+    LOGIN_LOCKOUT_MINUTES: int = 15
+    PASSWORD_MIN_LENGTH: int = 12
+
+    # Cost limits: server-side ceilings for everything an LLM or client can choose
+    LLM_MAX_TOKENS_PER_REQUEST: int = 60000
+    LLM_MAX_OUTPUT_TOKENS_PER_CALL: int = 4096
+    USER_DAILY_TOKEN_BUDGET: int = 400000
+    MAX_MCQ_COUNT: int = 20
+    MAX_FLASHCARD_COUNT: int = 30
+    MAX_RETRIEVAL_TOP_K: int = 20
+    MAX_RESEARCH_RESULTS: int = 10
+    MAX_WEB_SUB_QUERIES: int = 4
+    MAX_UPLOAD_PAGES: int = 600
+    MAX_VISION_PAGES_PER_DOCUMENT: int = 25
+
     # LLM Providers
     DEFAULT_LLM_PROVIDER: str = "groq"
     ENABLE_GEMINI: bool = True

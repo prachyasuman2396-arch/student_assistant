@@ -5,7 +5,6 @@ import pytest
 
 from app.core.config import settings
 from app.db.models.web_evidence_card import WebEvidenceCard
-from app.research.web import worker as worker_mod
 from app.research.web.cache import WebCache
 from app.research.web.worker import WebDailyCapExceededError, WebWorker
 
@@ -61,7 +60,6 @@ async def test_web_cache_tenant_isolation_between_users():
 @pytest.mark.asyncio
 async def test_daily_cap_enforced_per_user(monkeypatch):
     monkeypatch.setattr(settings, "WEB_WORKER_PER_USER_DAILY_CAP", 2)
-    worker_mod._DAILY_INVOCATIONS.clear()
 
     mock_search = MagicMock()
     mock_search.search = AsyncMock(return_value=[])

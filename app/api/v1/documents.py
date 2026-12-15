@@ -1,6 +1,7 @@
 import os
 from typing import Any, Dict, List, Optional
 from datetime import datetime
+from app.core.rate_limit import RateLimit
 from fastapi import APIRouter, Depends, HTTPException, UploadFile, File, status
 from pydantic import BaseModel
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -26,7 +27,12 @@ class DocumentResponse(BaseModel):
     created_at: datetime
 
 
-@router.post("/upload", response_model=DocumentResponse, status_code=status.HTTP_202_ACCEPTED)
+@router.post(
+    "/upload",
+    response_model=DocumentResponse,
+    status_code=status.HTTP_202_ACCEPTED,
+    dependencies=[Depends(RateLimit("upload", per_user="RATE_LIMIT_UPLOAD_PER_HOUR_USER", window_seconds=3600))],
+)
 async def upload_document(
     file: UploadFile = File(...),
     current_user: User = Depends(get_current_user),

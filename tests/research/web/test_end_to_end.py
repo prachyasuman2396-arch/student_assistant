@@ -7,7 +7,6 @@ import pytest
 from app.graph.workflow import create_study_graph
 from app.graph.nodes import DentalGraphNodes
 from app.llm.schemas import LLMResponse, ProviderName
-from app.research.web import worker as worker_mod
 from app.research.web.cache import WebCache
 from app.research.web.compressor import WebCompressor
 from app.research.web.corroborator import WebCorroborator
@@ -27,7 +26,6 @@ XFAIL_HTML5 = pytest.mark.xfail(
 @XFAIL_HTML5
 @pytest.mark.asyncio
 async def test_end_to_end_study_graph_with_web_worker():
-    worker_mod._DAILY_INVOCATIONS.clear()
 
     plan_json = {
         "objective": "Answer latest ADA guideline query using web evidence",

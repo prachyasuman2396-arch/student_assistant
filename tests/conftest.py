@@ -21,6 +21,20 @@ def pytest_addoption(parser):
     )
 
 
+@pytest.fixture(autouse=True)
+def counter_store(request, monkeypatch):
+    """Fresh in-memory rate-limit/budget store per unit test (real Redis in integration)."""
+    if "integration" in request.keywords:
+        yield None
+        return
+    from app.core import rate_limit
+    from tests.fakes import InMemoryCounterStore
+
+    store = InMemoryCounterStore()
+    monkeypatch.setattr(rate_limit, "_store", store)
+    yield store
+
+
 def pytest_collection_modifyitems(config, items):
     run_integration = config.getoption("--integration")
     skip = pytest.mark.skip(reason="integration test: pass --integration with Postgres and Redis running")
