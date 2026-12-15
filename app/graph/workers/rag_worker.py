@@ -28,7 +28,8 @@ class RAGWorker(BaseWorker):
         start_time = time.perf_counter()
         query = task.input_mapping.get("query") or context.get("query") or task.description
         user_id = context.get("user_id", "")
-        document_id = task.input_mapping.get("document_id") or context.get("document_id")
+        # Only the request's document (ownership checked by the API), never one named in the plan.
+        document_id = context.get("document_id")
 
         if not self.retriever_factory:
             return TaskResult(

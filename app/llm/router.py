@@ -202,12 +202,15 @@ class LLMRouter:
         required_capabilities: Optional[List[Capability]] = None,
         temperature: float = 0.7,
         max_tokens: Optional[int] = None,
+        json_schema: Optional[Dict[str, Any]] = None,
     ) -> LLMResponse:
         """
         Executes query with the selected provider, and falls back gracefully
-        if the primary provider encounters an error.
+        if the primary provider encounters an error. ``json_schema`` requests
+        structured JSON output from whichever provider serves the call.
         """
         max_tokens = self._bounded_max_tokens(max_tokens)
+        structured: Dict[str, Any] = {"json_schema": json_schema} if json_schema else {}
         routing_info = self.select_provider(
             task_type=task_type,
             complexity=complexity,
@@ -226,6 +229,7 @@ class LLMRouter:
                 temperature=temperature,
                 max_tokens=max_tokens,
                 timeout=routing_info.timeout_seconds,
+                **structured,
             )
             self.record_success(routing_info.provider.value)
             self._charge(messages, resp.tokens_used, resp.content)
@@ -252,6 +256,7 @@ class LLMRouter:
                         model=routing_info.fallback_model,
                         temperature=temperature,
                         max_tokens=max_tokens,
+                        **structured,
                     )
                     self.record_success(routing_info.fallback_provider.value)
                     self._charge(messages, fallback_resp.tokens_used, fallback_resp.content)

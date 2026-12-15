@@ -1,5 +1,5 @@
 import abc
-from typing import List, Optional
+from typing import Any, Dict, List, Optional
 from app.llm.schemas import LLMMessage, LLMResponse, ProviderName
 
 
@@ -17,8 +17,10 @@ class BaseLLMClient(abc.ABC):
         temperature: float = 0.7,
         max_tokens: Optional[int] = None,
         timeout: Optional[float] = None,
+        json_schema: Optional[Dict[str, Any]] = None,
     ) -> LLMResponse:
-        """Generate response from LLM."""
+        """Generate response from LLM. With ``json_schema`` the provider is asked for JSON
+        output (schema-constrained where the provider supports it)."""
         pass
 
     @abc.abstractmethod

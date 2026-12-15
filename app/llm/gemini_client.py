@@ -1,6 +1,6 @@
 import asyncio
 import time
-from typing import List, Optional
+from typing import Any, Dict, List, Optional
 from google import genai
 from google.genai import types
 from google.genai.errors import APIError
@@ -57,6 +57,7 @@ class GeminiClient(BaseLLMClient):
         temperature: float = 0.7,
         max_tokens: Optional[int] = None,
         timeout: Optional[float] = None,
+        json_schema: Optional[Dict[str, Any]] = None,
     ) -> LLMResponse:
         client = self._get_client()
         target_model = model or self._default_model
@@ -77,6 +78,8 @@ class GeminiClient(BaseLLMClient):
             system_instruction=system_instruction,
             temperature=temperature,
             max_output_tokens=max_tokens,
+            response_mime_type="application/json" if json_schema else None,
+            response_json_schema=json_schema,
         )
 
         retries = 0

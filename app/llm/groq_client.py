@@ -1,6 +1,6 @@
 import asyncio
 import time
-from typing import List, Optional
+from typing import Any, Dict, List, Optional
 from groq import AsyncGroq, APIError, RateLimitError, APITimeoutError
 from app.llm.base import BaseLLMClient
 from app.llm.schemas import LLMMessage, LLMResponse, ProviderName
@@ -56,8 +56,12 @@ class GroqClient(BaseLLMClient):
         temperature: float = 0.7,
         max_tokens: Optional[int] = None,
         timeout: Optional[float] = None,
+        json_schema: Optional[Dict[str, Any]] = None,
     ) -> LLMResponse:
         client = self._get_client()
+        # Groq's JSON mode guarantees syntactically valid JSON; the schema itself is in the
+        # prompt and the caller validates the result.
+        extra: Dict[str, Any] = {"response_format": {"type": "json_object"}} if json_schema else {}
         target_model = model or self._default_model
         req_timeout = timeout or self._timeout
         formatted_messages = [{"role": m.role, "content": m.content} for m in messages]
@@ -77,6 +81,7 @@ class GroqClient(BaseLLMClient):
                     temperature=temperature,
                     max_tokens=max_tokens,
                     timeout=req_timeout,
+                    **extra,
                 )
                 latency = (time.perf_counter() - start_time) * 1000.0
                 choice = res.choices[0]

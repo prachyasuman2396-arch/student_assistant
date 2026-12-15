@@ -1,8 +1,10 @@
-import json
 import re
-from typing import Dict, Any, List, Optional
+from typing import Any, Dict, List, Literal, Optional, get_args
+
+from pydantic import BaseModel, Field, ValidationError
+
 from app.graph.state import ExecutionPlan, Task, TaskStatus
-from app.graph.validator import REGISTERED_WORKERS
+from app.graph.validator import DEFAULT_MAX_TASKS, REGISTERED_WORKERS
 from app.llm.router import LLMRouter
 from app.llm.schemas import TaskType, ComplexityLevel, LLMMessage
 from app.core.logging import logger
@@ -44,7 +46,7 @@ Respond STRICTLY with a valid JSON object matching this structure:
   "tasks": [
     {
       "task_id": "T1",
-      "worker": "rag" | "research" | "tutor" | "mcq" | "flashcard" | "direct_answer",
+      "worker": "rag" | "research" | "web" | "tutor" | "mcq" | "flashcard" | "direct_answer",
       "description": "Clear description of what this worker does",
       "dependencies": ["T0"],
       "expected_output": "What this task produces",
@@ -59,6 +61,33 @@ Ensure:
 - NO cyclic dependencies
 - only use valid worker names
 """
+
+
+WorkerName = Literal["rag", "research", "web", "tutor", "mcq", "flashcard", "direct_answer"]
+assert set(get_args(WorkerName)) == REGISTERED_WORKERS, "planner schema and validator disagree"
+
+# Room for the largest allowed plan (10 tasks with descriptions and mappings).
+PLANNER_MAX_TOKENS = 2400
+
+
+class PlannedTask(BaseModel):
+    task_id: str = Field(min_length=1, max_length=16)
+    worker: WorkerName
+    description: str = Field(max_length=500)
+    dependencies: List[str] = Field(default_factory=list)
+    expected_output: str = Field(default="Task result", max_length=300)
+    input_mapping: Dict[str, Any] = Field(default_factory=dict)
+
+
+class PlannerOutput(BaseModel):
+    """What the planner model must return (also sent to providers as the JSON schema)."""
+    objective: str = Field(max_length=300)
+    is_direct: bool = False
+    final_response_strategy: Literal["synthesize", "direct", "composite"] = "synthesize"
+    tasks: List[PlannedTask] = Field(max_length=DEFAULT_MAX_TASKS)
+
+
+PLANNER_JSON_SCHEMA = PlannerOutput.model_json_schema()
 
 
 class PlannerAgent:
@@ -135,19 +164,18 @@ class PlannerAgent:
                 messages=messages,
                 complexity=ComplexityLevel.MEDIUM if revision_feedback else ComplexityLevel.LOW,
                 temperature=0.2,
-                max_tokens=600,
+                max_tokens=PLANNER_MAX_TOKENS,
+                json_schema=PLANNER_JSON_SCHEMA,
             )
-
-            raw = res.content.strip()
-            raw = re.sub(r"^```json\s*", "", raw)
-            raw = re.sub(r"\s*```$", "", raw)
-
-            plan_dict = json.loads(raw)
-            return self._parse_and_sanitize_plan(plan_dict, clean_query, document_id)
-
-        except Exception as e:
-            logger.warning(f"Planner LLM generation or JSON parse failed: {e}. Falling back to deterministic plan.")
+            parsed = PlannerOutput.model_validate_json(res.content)
+        except ValidationError as e:
+            logger.warning(f"Planner output did not match the plan schema: {e.error_count()} error(s). Using heuristic plan.")
             return self._build_heuristic_plan(clean_query, document_id)
+        except Exception as e:
+            logger.warning(f"Planner LLM call failed ({e!r}). Using heuristic plan.")
+            return self._build_heuristic_plan(clean_query, document_id)
+
+        return self._parse_and_sanitize_plan(parsed.model_dump(), clean_query, document_id)
 
     def _parse_and_sanitize_plan(
         self,
@@ -171,7 +199,9 @@ class PlannerAgent:
                 input_map = {}
             if "query" not in input_map:
                 input_map["query"] = fallback_query
-            if document_id and "document_id" not in input_map:
+            # Never trust a document id chosen by the model: only the request's (ownership-checked) one.
+            input_map.pop("document_id", None)
+            if document_id:
                 input_map["document_id"] = document_id
 
             t = Task(
