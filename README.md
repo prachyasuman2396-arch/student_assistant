@@ -110,7 +110,9 @@ Query ─► bge-m3 ─┬─► Dense Top-50 (pgvector <=>)
 ### Makefile Targets & Evaluation
 - `make up`: Start Postgres+pgvector, Redis, Celery worker, and FastAPI (`docker-compose up --build -d`).
 - `make migrate`: Run `alembic upgrade head`.
-- `make test`: Run fast unit tests (`pytest -v -m "not slow and not integration"`).
+- `make test`: Run unit tests offline (`pytest -v -m "not integration"`; sockets are blocked).
+- `make test-integration`: Run integration tests against real Postgres+pgvector and Redis (`pytest -m integration --integration`).
+- `make lint`: Run `ruff` and `mypy app/`.
 - `make eval`: Run the 30-item golden dental Q&A evaluation harness (`evaluation/run_eval.py`) measuring faithfulness, citation precision, and answer relevancy.
 - `make ingest FILE=path/to/book.pdf`: Run page-level triage on a local PDF.
 
@@ -169,8 +171,10 @@ Clone the repository and create a Python 3.12 virtual environment:
 ```bash
 python3.12 -m venv .venv
 source .venv/bin/activate
-pip install -r requirements.txt
+pip install -r requirements-dev.lock   # pinned runtime + dev deps; use requirements.lock for runtime only
 ```
+
+Dependency ranges live in `requirements.txt` (runtime) and `requirements-dev.txt` (tests, lint). The `.lock` files pin exact versions; regenerate them with `make lock` after changing a range.
 
 Copy the environment template:
 ```bash
@@ -222,12 +226,18 @@ If running locally without Docker:
 
 ## 🧪 Running Tests
 
-The test suite includes unit tests for LLM routing, fallback policies, prompt sanitization, PDF parsing, pgvector tenant isolation, and API endpoints:
+Unit tests run fully offline: `pytest-socket` blocks network access, a 60s timeout applies to every test, and `HF_HUB_OFFLINE=1` stops model downloads. Integration tests need real services and are skipped unless you pass `--integration`:
 
 ```bash
 source .venv/bin/activate
-pytest -v
+pytest -v -m "not integration"            # unit tests, no network
+
+docker compose up -d db redis
+alembic upgrade head
+pytest -v -m integration --integration    # Postgres+pgvector and Redis
 ```
+
+CI (`.github/workflows/ci.yml`) runs lint and type checks, the unit tests with a coverage floor, and the integration tests against Postgres+pgvector and Redis service containers.
 
 ---
 

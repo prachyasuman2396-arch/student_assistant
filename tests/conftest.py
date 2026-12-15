@@ -1,9 +1,37 @@
 import os
 import sys
 
+# Unit tests must never download models or call hub APIs. Set before any app import
+# so huggingface_hub / transformers read the values at import time.
+os.environ["HF_HUB_OFFLINE"] = "1"
+os.environ["TRANSFORMERS_OFFLINE"] = "1"
+os.environ.setdefault("LANGSMITH_TRACING", "false")
+
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..")))
 
 import pytest
+
+
+def pytest_addoption(parser):
+    parser.addoption(
+        "--integration",
+        action="store_true",
+        default=False,
+        help="Run tests marked 'integration' against real Postgres+pgvector and Redis.",
+    )
+
+
+def pytest_collection_modifyitems(config, items):
+    run_integration = config.getoption("--integration")
+    skip = pytest.mark.skip(reason="integration test: pass --integration with Postgres and Redis running")
+    for item in items:
+        if "integration" not in item.keywords:
+            continue
+        if run_integration:
+            # Integration tests talk to real services, so they may open sockets.
+            item.add_marker(pytest.mark.enable_socket)
+        else:
+            item.add_marker(skip)
 from unittest.mock import AsyncMock, MagicMock
 from app.llm.base import BaseLLMClient
 from app.llm.schemas import LLMResponse, ProviderName

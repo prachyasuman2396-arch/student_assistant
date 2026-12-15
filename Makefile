@@ -1,4 +1,4 @@
-.PHONY: up down migrate test test-integration eval ingest
+.PHONY: up down migrate test test-integration lint lock eval ingest
 
 up:
 	docker-compose up --build -d
@@ -10,10 +10,18 @@ migrate:
 	alembic upgrade head
 
 test:
-	.venv/bin/pytest -v -m "not slow and not integration"
+	.venv/bin/pytest -v -m "not integration"
 
 test-integration:
-	.venv/bin/pytest -v -m "integration"
+	.venv/bin/pytest -v -m integration --integration
+
+lint:
+	.venv/bin/ruff check .
+	.venv/bin/mypy app/
+
+lock:
+	uv pip compile requirements.txt --universal --python-version 3.12 --no-header -o requirements.lock
+	uv pip compile requirements-dev.txt --universal --python-version 3.12 --no-header -o requirements-dev.lock
 
 eval:
 	.venv/bin/python -m evaluation.run_eval --dataset evaluation/dental_eval_dataset.json

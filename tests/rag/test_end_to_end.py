@@ -117,13 +117,3 @@ async def test_upload_returns_202_and_pipeline_produces_ready_chunks(tmp_path):
     top5 = await retriever.retrieve(query="irreversible pulpitis", user_id=user.id)
     assert len(top5) == 5
     assert top5[0].citation_label == "[fixture.pdf, p.1, text]"
-
-
-@pytest.mark.integration
-@pytest.mark.asyncio
-async def test_integration_placeholder_celery_postgres_pgvector():
-    """
-    Integration marker test for live Celery + Postgres + pgvector environments.
-    Run with `pytest -m integration` when services are up via `make up`.
-    """
-    assert True
