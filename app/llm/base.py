@@ -1,5 +1,5 @@
 import abc
-from typing import Any, Dict, List, Optional
+from typing import AsyncIterator, Any, Dict, List, Optional
 from app.llm.schemas import LLMMessage, LLMResponse, ProviderName
 
 
@@ -29,14 +29,14 @@ class BaseLLMClient(abc.ABC):
         pass
 
     @abc.abstractmethod
-    async def stream_generate(
+    def stream_generate(
         self,
         messages: List[LLMMessage],
         model: Optional[str] = None,
         temperature: float = 0.7,
         max_tokens: Optional[int] = None,
         timeout: Optional[float] = None,
-    ):
-        """Asynchronously stream text tokens incrementally."""
-        pass
+    ) -> AsyncIterator[str]:
+        """Stream text tokens incrementally (implementations are async generators)."""
+        ...
 

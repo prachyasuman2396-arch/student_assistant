@@ -33,7 +33,7 @@ def route_by_intent(
 ) -> Literal["tutor", "web_research", "document_retrieval", "hybrid_retrieval", "study_tools"]:
     intent = state.get("intent", "tutor")
     if intent in ("tutor", "web_research", "document_retrieval", "hybrid_retrieval", "study_tools"):
-        return intent
+        return intent  # type: ignore[return-value]
     return "tutor"
 
 

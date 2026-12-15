@@ -64,7 +64,7 @@ class GroqClient(BaseLLMClient):
         extra: Dict[str, Any] = {"response_format": {"type": "json_object"}} if json_schema else {}
         target_model = model or self._default_model
         req_timeout = timeout or self._timeout
-        formatted_messages = [{"role": m.role, "content": m.content} for m in messages]
+        formatted_messages: Any = [{"role": m.role, "content": m.content} for m in messages]
 
         retries = 0
         backoff_delay = 1.0
@@ -131,6 +131,7 @@ class GroqClient(BaseLLMClient):
             except Exception as e:
                 logger.error(f"[Groq Unexpected Error]: {e}")
                 raise
+        raise RuntimeError("unreachable: the retry loop returns or raises")
 
     async def stream_generate(
         self,
@@ -144,7 +145,7 @@ class GroqClient(BaseLLMClient):
         client = self._get_client()
         target_model = model or self._default_model
         req_timeout = timeout or self._timeout
-        formatted_messages = [{"role": m.role, "content": m.content} for m in messages]
+        formatted_messages: Any = [{"role": m.role, "content": m.content} for m in messages]
 
         stream = await client.chat.completions.create(
             model=target_model,

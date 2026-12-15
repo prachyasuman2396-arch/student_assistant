@@ -1,6 +1,6 @@
 import json
 import re
-from typing import Dict, Any, Optional, Callable
+from typing import Any, Callable, Dict, List, Optional
 from app.graph.state import (
     TURN_RESET,
     AgentState,
@@ -588,7 +588,7 @@ class DentalGraphNodes:
         
         # Build synthesis context
         evidence_lines = []
-        citations_meta = {"documents": [], "research_papers": []}
+        citations_meta: Dict[str, List[Dict[str, Any]]] = {"documents": [], "research_papers": []}
         if chunks:
             evidence_lines.append("=== UPLOADED TEXTBOOK EVIDENCE ===")
             for c in chunks:

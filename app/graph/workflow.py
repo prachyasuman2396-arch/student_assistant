@@ -1,3 +1,4 @@
+from typing import Optional
 from langgraph.graph import StateGraph, START, END
 from langgraph.checkpoint.base import BaseCheckpointSaver
 from app.graph.state import AgentState
@@ -11,7 +12,7 @@ def _named_node(fn, langsmith_run_name: str):
     return traceable(name=langsmith_run_name, run_type="chain")(fn)
 
 
-def create_planner_orchestrator_graph(nodes: DentalGraphNodes, checkpointer: BaseCheckpointSaver = None):
+def create_planner_orchestrator_graph(nodes: DentalGraphNodes, checkpointer: Optional[BaseCheckpointSaver] = None):
     """
     Constructs and compiles the upgraded Planner–Orchestrator–Multi-Agent LangGraph workflow.
     
@@ -52,7 +53,7 @@ def create_planner_orchestrator_graph(nodes: DentalGraphNodes, checkpointer: Bas
     return graph.compile(checkpointer=checkpointer)
 
 
-def create_legacy_study_graph(nodes: DentalGraphNodes, checkpointer: BaseCheckpointSaver = None):
+def create_legacy_study_graph(nodes: DentalGraphNodes, checkpointer: Optional[BaseCheckpointSaver] = None):
     """
     Constructs the legacy linear state graph for full backwards compatibility.
     """

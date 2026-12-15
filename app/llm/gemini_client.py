@@ -134,6 +134,7 @@ class GeminiClient(BaseLLMClient):
             except Exception as e:
                 logger.error(f"[Gemini Unexpected Error]: {e}")
                 raise
+        raise RuntimeError("unreachable: the retry loop returns or raises")
 
     async def stream_generate(
         self,
