@@ -2,6 +2,7 @@ import re
 import json
 from typing import List, Optional, Dict, Any
 from pydantic import BaseModel
+from app.prompts.fencing import fence, with_trust_policy
 from app.llm.router import LLMRouter
 from app.llm.schemas import TaskType, ComplexityLevel, LLMMessage
 from app.core.logging import logger
@@ -82,7 +83,7 @@ class QueryAnalyzer:
         )
 
         user_prompt = (
-            f"Recent conversation:\n{history_summary}\n\n"
+            "Recent conversation:\n" + fence("conversation_history", history_summary) + "\n\n"
             f"Student follow-up question: {trimmed_query}\n\n"
             "Generate the standalone query JSON."
         )
@@ -91,7 +92,7 @@ class QueryAnalyzer:
             res = await self.router.execute_with_fallback(
                 task_type=TaskType.CLASSIFICATION,
                 messages=[
-                    LLMMessage(role="system", content=system_prompt),
+                    LLMMessage(role="system", content=with_trust_policy(system_prompt)),
                     LLMMessage(role="user", content=user_prompt),
                 ],
                 complexity=ComplexityLevel.LOW,

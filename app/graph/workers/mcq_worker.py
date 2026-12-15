@@ -2,6 +2,7 @@ import json
 import re
 import time
 from typing import Dict, Any, Optional, Callable
+from app.prompts.fencing import fence, with_trust_policy
 from app.core import limits
 from app.graph.workers.base import BaseWorker
 from app.graph.state import Task, TaskResult, TaskStatus
@@ -39,7 +40,7 @@ class MCQWorker(BaseWorker):
             if dep_res and dep_res.output and isinstance(dep_res.output, dict):
                 text = dep_res.output.get("text", "")
                 if text:
-                    source_context += f"\nContext from Task {dep_id}:\n{text}\n"
+                    source_context += "\n" + fence(f"{dep_res.worker}_evidence", text, source=f"task {dep_id}")
 
         prompt_text = (
             f"Generate {num_questions} high-yield examination MCQs based on the following topic/material: '{query}'.\n"
@@ -47,7 +48,7 @@ class MCQWorker(BaseWorker):
         )
 
         messages = [
-            LLMMessage(role="system", content=QUIZ_GENERATION_PROMPT),
+            LLMMessage(role="system", content=with_trust_policy(QUIZ_GENERATION_PROMPT)),
             LLMMessage(role="user", content=prompt_text),
         ]
 

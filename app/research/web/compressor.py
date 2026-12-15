@@ -4,6 +4,7 @@ import uuid
 from typing import List, Optional
 from pydantic import BaseModel, Field, ValidationError
 
+from app.prompts.fencing import fence, with_trust_policy
 from app.core.config import settings
 from app.core.logging import logger
 from app.core.observability import traceable
@@ -48,14 +49,14 @@ class WebCompressor:
         base_prompt = (
             f"Query: {query}\n"
             f"Source Domain: {page.domain} (Publisher: {page.publisher}, Type: {page.content_type})\n\n"
-            f"SOURCE TEXT:\n{truncated}"
+            "SOURCE TEXT:\n" + fence("web_page", truncated, source=page.url)
         )
 
         last_err: Optional[Exception] = None
         parsed_cards: Optional[List[EvidenceCard]] = None
 
         for attempt in range(1, 4):  # initial + max 2 retries
-            sys_prompt = WEB_COMPRESSION_SYSTEM_PROMPT
+            sys_prompt = with_trust_policy(WEB_COMPRESSION_SYSTEM_PROMPT)
             if attempt > 1:
                 sys_prompt += (
                     f"\nCRITICAL: Attempt {attempt} — your previous output failed JSON schema validation "

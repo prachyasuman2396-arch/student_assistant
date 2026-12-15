@@ -2,6 +2,8 @@ import json
 import re
 from typing import Dict, Any, List, Optional
 from sqlalchemy.ext.asyncio import AsyncSession
+from app.prompts.fencing import fence, with_trust_policy
+from app.memory.validation import InvalidMemoryError, check_memory_text
 from app.db.repositories.profile_repo import ProfileRepository
 from app.db.repositories.memory_repo import MemoryRepository
 from app.db.repositories.episodic_repo import EpisodicRepository
@@ -234,12 +236,12 @@ class MemoryService:
 
         # 3. LLM memory extraction with validation prompt
         messages = [
-            LLMMessage(role="system", content=MEMORY_EXTRACTION_PROMPT),
+            LLMMessage(role="system", content=with_trust_policy(MEMORY_EXTRACTION_PROMPT)),
             LLMMessage(
                 role="user",
                 content=(
-                    f"Student Message: {query}\n\n"
-                    f"Assistant Response Summary: {final_answer[:400]}"
+                    "Student message:\n" + fence("student_message", query, max_chars=2000) + "\n\n"
+                    "Assistant response summary:\n" + fence("assistant_answer", final_answer[:400])
                 ),
             ),
         ]
@@ -263,13 +265,17 @@ class MemoryService:
                 for sm in parsed.get("semantic_memories", []):
                     content = sm.get("content", "").strip()
                     if content and len(content) > 5:
-                        mem = await self.memory_repo.add_memory(
-                            user_id=user_id,
-                            memory_type=sm.get("memory_type", "preference"),
-                            content=content,
-                            topic=sm.get("topic") or "General",
-                            importance=sm.get("importance", 1),
-                        )
+                        try:
+                            mem = await self.memory_repo.add_memory(
+                                user_id=user_id,
+                                memory_type=sm.get("memory_type", "preference"),
+                                content=content,
+                                topic=sm.get("topic") or "General",
+                                importance=sm.get("importance", 1),
+                            )
+                        except InvalidMemoryError as exc:
+                            logger.warning("Dropped extracted memory for user %s: %s", user_id, exc)
+                            continue
                         extracted_semantic.append({
                             "id": mem.id,
                             "topic": mem.topic,
@@ -280,12 +286,17 @@ class MemoryService:
             # Persist episodic memories
             if self.episodic_repo:
                 for em in parsed.get("episodic_memories", []):
-                    summary = em.get("summary", "").strip()
+                    try:
+                        summary = check_memory_text(em.get("summary", ""))
+                        ep_topic = check_memory_text(em.get("topic") or query[:50], 100, min_chars=1)
+                    except InvalidMemoryError as exc:
+                        logger.warning("Dropped extracted episode for user %s: %s", user_id, exc)
+                        continue
                     if summary:
                         ep = await self.episodic_repo.add_episode(
                             user_id=user_id,
                             event_type=em.get("event_type", "revision_milestone"),
-                            topic=em.get("topic") or query[:50],
+                            topic=ep_topic,
                             summary=summary,
                             session_id=session_id,
                             importance=em.get("importance", 1),

@@ -7,6 +7,7 @@ from app.db.session import get_db
 from app.api.dependencies import get_current_user
 from app.db.models.user import User
 from app.db.repositories.memory_repo import MemoryRepository
+from app.memory.validation import InvalidMemoryError
 
 router = APIRouter(prefix="/memories", tags=["Long-Term Memory"])
 
@@ -69,14 +70,17 @@ async def create_memory(
         raise HTTPException(status_code=400, detail="Memory content cannot be empty.")
 
     repo = MemoryRepository(session)
-    mem = await repo.add_memory(
-        user_id=current_user.id,
-        memory_type=req.memory_type,
-        content=req.content,
-        topic=req.topic,
-        importance=req.importance,
-        metadata_json=req.metadata_json,
-    )
+    try:
+        mem = await repo.add_memory(
+            user_id=current_user.id,
+            memory_type=req.memory_type,
+            content=req.content,
+            topic=req.topic,
+            importance=req.importance,
+            metadata_json=req.metadata_json,
+        )
+    except InvalidMemoryError as exc:
+        raise HTTPException(status_code=422, detail=str(exc))
 
     now_iso = datetime.now(timezone.utc).isoformat()
     return MemoryItemResponse(

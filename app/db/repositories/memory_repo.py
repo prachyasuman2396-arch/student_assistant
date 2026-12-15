@@ -2,6 +2,7 @@ from typing import Optional, List, Dict, Any
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select, and_, delete
 from app.db.models.memory import LongTermMemory
+from app.memory.validation import validate_memory
 
 
 class MemoryRepository:
@@ -21,7 +22,9 @@ class MemoryRepository:
         Add or update a persistent learning memory.
         Performs deduplication: if memory of the same type and topic exists, updates content.
         """
-        clean_content = content.strip()
+        valid = validate_memory(memory_type, content, topic, importance, metadata_json)
+        memory_type, clean_content, topic = valid.memory_type, valid.content, valid.topic
+        importance, metadata_json = valid.importance, valid.metadata_json
         
         # Check deduplication by user_id, memory_type, and topic
         if topic:

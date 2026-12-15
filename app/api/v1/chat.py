@@ -6,6 +6,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
 from sqlalchemy.ext.asyncio import AsyncSession
+from app.prompts.fencing import fence, student_context, with_trust_policy
 from app.db.session import get_db
 from app.db.repositories.conversation_repo import ConversationRepository
 from app.db.repositories.profile_repo import ProfileRepository
@@ -277,23 +278,25 @@ async def chat_endpoint(
                     task_type = TaskType.RESEARCH_SYNTHESIS
                     evidence_lines = []
                     if chunks:
-                        evidence_lines.append("=== UPLOADED STUDY MATERIAL / DOCUMENT EXCERPTS ===")
+                        evidence_lines.append("Document excerpts (cite as [filename, p.N]):")
                         for c in chunks:
-                            evidence_lines.append(
-                                f"Source [{c.get('filename')}, Page {c.get('page_number')}]:\n{c.get('content')}\n"
-                            )
+                            evidence_lines.append(fence(
+                                "document_excerpt", c.get("content", ""),
+                                source=f"{c.get('filename')}, p.{c.get('page_number')}",
+                            ))
                     if sources:
-                        evidence_lines.append("=== SCHOLARLY RESEARCH & GUIDELINES ===")
+                        evidence_lines.append("Research papers:")
                         for s in sources:
-                            evidence_lines.append(
-                                f"Paper: {s.get('title')}\n"
-                                f"Authors: {s.get('authors')}\n"
+                            evidence_lines.append(fence(
+                                "paper",
+                                f"Title: {s.get('title')}\nAuthors: {s.get('authors')}\n"
                                 f"Journal: {s.get('journal')} ({s.get('publication_date')})\n"
-                                f"Abstract: {s.get('abstract') or 'No abstract available.'}\n"
-                            )
+                                f"Abstract: {s.get('abstract') or 'No abstract available.'}",
+                                source=str(s.get("pmid") or s.get("doi") or s.get("url") or ""),
+                            ))
                     evidence_text = "\n".join(evidence_lines)
                     prompt_msgs = [
-                        LLMMessage(role="system", content=RESEARCH_SYNTHESIS_SYSTEM_PROMPT),
+                        LLMMessage(role="system", content=with_trust_policy(RESEARCH_SYNTHESIS_SYSTEM_PROMPT)),
                         LLMMessage(
                             role="user",
                             content=(
@@ -315,50 +318,21 @@ async def chat_endpoint(
                         QUIZ_GENERATION_PROMPT if is_quiz else FLASHCARD_GENERATION_PROMPT
                     )
                     prompt_msgs = [
-                        LLMMessage(role="system", content=system_prompt),
+                        LLMMessage(role="system", content=with_trust_policy(system_prompt)),
                         LLMMessage(role="user", content=f"Topic or Request: {req.message}"),
                     ]
                     context_len = 0
                     temp = 0.4
                 else:  # tutor
                     task_type = TaskType.TUTOR
-                    system_content = DENTAL_TUTOR_SYSTEM_PROMPT
-                    profile_parts = []
-                    if profile_data.get("preferred_name"):
-                        profile_parts.append(f"- Preferred Name: {profile_data['preferred_name']}")
-                    if profile_data.get("academic_discipline"):
-                        profile_parts.append(
-                            f"- Discipline: {profile_data['academic_discipline']}"
-                        )
-                    if profile_data.get("current_level"):
-                        profile_parts.append(f"- Study Level: {profile_data['current_level']}")
-                    if profile_data.get("explanation_style"):
-                        profile_parts.append(
-                            f"- Explanation Preference: {profile_data['explanation_style']}"
-                        )
-                    if profile_data.get("learning_goals"):
-                        profile_parts.append(
-                            f"- Target Learning Goals: {', '.join(profile_data['learning_goals'])}"
-                        )
-
-                    memory_parts = [
-                        f"- {m.get('topic') or 'Context'}: {m.get('content')}"
-                        for m in memories_data[:4]
-                    ]
-                    additional_context = ""
-                    if profile_parts:
-                        additional_context += "\n\n### STUDENT PROFILE & PREFERENCES\n" + "\n".join(
-                            profile_parts
-                        )
-                    if memory_parts:
-                        additional_context += (
-                            "\n\n### RELEVANT LONG-TERM STUDY MEMORY\n" + "\n".join(memory_parts)
-                        )
-
-                    prompt_msgs = [
-                        LLMMessage(role="system", content=system_content + additional_context)
-                    ]
-                    for m in history_messages[-6:]:
+                    # Profile and memories are student-authored: a low-trust block in the
+                    # user turn, never the system prompt.
+                    context_block = student_context(profile_data, memories_data[:4], [])
+                    prompt_msgs = [LLMMessage(role="system", content=with_trust_policy(DENTAL_TUTOR_SYSTEM_PROMPT))]
+                    recent = [dict(m) for m in history_messages[-6:]]
+                    if context_block and recent and recent[-1].get("role") == "user":
+                        recent[-1]["content"] = f"{context_block}\n\n{recent[-1].get('content', '')}"
+                    for m in recent:
                         prompt_msgs.append(
                             LLMMessage(role=m.get("role", "user"), content=m.get("content", ""))
                         )

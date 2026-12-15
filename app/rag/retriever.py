@@ -3,6 +3,7 @@ from typing import Any, Dict, List, Optional, Sequence, Tuple
 from sqlalchemy import and_, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.prompts.fencing import fence
 from app.core.config import settings
 from app.core.logging import logger
 from app.core.observability import traceable
@@ -301,5 +302,5 @@ class HybridRAGRetriever:
         for ch in chunks:
             label = ch.citation_label or f"[{ch.filename}, p.{ch.page_number}, {ch.chunk_type}]"
             heading = f" | Heading: {ch.heading_path}" if ch.heading_path else ""
-            lines.append(f"Source {label}{heading} (extractor={ch.extractor}):\n{sanitize_untrusted_text(ch.content)}")
+            lines.append(fence("document_excerpt", sanitize_untrusted_text(ch.content), source=f"{label}{heading}"))
         return "\n\n".join(lines)
