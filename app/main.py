@@ -8,6 +8,7 @@ from app.core.request_context import RequestIdMiddleware
 from app.core.observability import configure_observability
 from app.api.v1 import api_v1_router, health_router
 from app.db.session import init_vector_extension
+from app.graph.runtime import graph_runtime
 
 
 @asynccontextmanager
@@ -17,7 +18,11 @@ async def lifespan(app: FastAPI):
     configure_observability()
     os.makedirs(settings.UPLOAD_STORAGE_DIR, exist_ok=True)
     await init_vector_extension()
-    yield
+    # Router, workers, graph and the pooled checkpointer are built once per process.
+    async with graph_runtime() as runtime:
+        app.state.graph_runtime = runtime
+        yield
+        app.state.graph_runtime = None
     # Shutdown actions
     logger.info(f"Shutting down {settings.APP_NAME}...")
 

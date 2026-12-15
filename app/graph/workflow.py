@@ -28,7 +28,8 @@ def create_planner_orchestrator_graph(nodes: DentalGraphNodes, checkpointer: Bas
     graph.add_node("plan_validator", _named_node(nodes.validate_plan, "node:plan_validator"))
     graph.add_node("orchestrator", _named_node(nodes.orchestrate_tasks, "node:orchestrator"))
     graph.add_node("result_aggregator", _named_node(nodes.aggregate_results, "node:result_aggregator"))
-    graph.add_node("memory_update", _named_node(nodes.update_memories, "node:memory_update"))
+    # Memory extraction is not a graph node: the chat endpoint runs nodes.update_memories
+    # as a background task after the answer has been sent (Phase 2.10).
 
     # 2. Sequential & Conditional Edges
     graph.add_edge(START, "memory_retrieval")
@@ -46,8 +47,7 @@ def create_planner_orchestrator_graph(nodes: DentalGraphNodes, checkpointer: Bas
     )
 
     graph.add_edge("orchestrator", "result_aggregator")
-    graph.add_edge("result_aggregator", "memory_update")
-    graph.add_edge("memory_update", END)
+    graph.add_edge("result_aggregator", END)
 
     return graph.compile(checkpointer=checkpointer)
 

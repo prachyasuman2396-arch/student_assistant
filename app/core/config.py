@@ -145,6 +145,9 @@ class Settings(BaseSettings):
     # LLM provider circuit breaker (shared across requests).
     LLM_BREAKER_FAILURE_THRESHOLD: int = 3
     LLM_BREAKER_COOLDOWN_SECONDS: float = 30.0
+    # Graph checkpointer (AsyncPostgresSaver) connection pool.
+    CHECKPOINT_POOL_SIZE: int = 10
+    CHECKPOINT_CONNECT_TIMEOUT_SECONDS: float = 10.0
 
     # LLM Providers
     DEFAULT_LLM_PROVIDER: str = "groq"
