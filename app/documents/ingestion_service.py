@@ -65,6 +65,31 @@ class IngestionService:
         raw_hash = hashlib.sha256(file_bytes).hexdigest()
         return hashlib.sha256(f"{raw_hash}:{user_id}".encode("utf-8")).hexdigest()
 
+    @staticmethod
+    def validate_pdf_structure(file_bytes: bytes) -> int:
+        """Open the PDF in memory before queueing: reject unreadable, encrypted or
+        over-long files so they never reach extraction or paid vision calls."""
+        import pymupdf
+
+        try:
+            doc = pymupdf.open(stream=file_bytes, filetype="pdf")
+        except Exception:
+            raise HTTPException(status_code=400, detail="This file isn't a readable PDF.")
+        try:
+            if doc.needs_pass or doc.is_encrypted:
+                raise HTTPException(status_code=400, detail="Password-protected PDFs aren't supported.")
+            pages = doc.page_count
+        finally:
+            doc.close()
+        if pages < 1:
+            raise HTTPException(status_code=400, detail="This PDF has no pages.")
+        if pages > settings.MAX_UPLOAD_PAGES:
+            raise HTTPException(
+                status_code=413,
+                detail=f"PDFs can have at most {settings.MAX_UPLOAD_PAGES} pages (this one has {pages}).",
+            )
+        return pages
+
     async def enqueue_upload(self, file: UploadFile, user_id: str) -> Document:
         if not file.filename or not file.filename.lower().endswith(".pdf"):
             raise HTTPException(status_code=400, detail="Only PDF files are supported.")
@@ -81,6 +106,9 @@ class IngestionService:
 
         if not file_bytes[:5].startswith(b"%PDF-"):
             raise HTTPException(status_code=400, detail="Invalid PDF file signature or corrupted file.")
+
+        page_count = self.validate_pdf_structure(file_bytes)
+        logger.info(f"Upload accepted for validation: {page_count} pages")
 
         dedup_hash = self.compute_dedup_key(file_bytes, user_id)
         existing_doc = await self.repo.find_by_content_hash(user_id=user_id, content_hash=dedup_hash)

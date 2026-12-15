@@ -14,7 +14,17 @@ from app.db.repositories.episodic_repo import EpisodicRepository
 from app.study.service import StudyService
 from app.graph.checkpoint import get_checkpointer
 from app.core.config import settings
-from app.api.dependencies import get_optional_current_user
+from fastapi import Request
+from app.api.dependencies import get_chat_user
+from app.core.budget import BudgetExceededError, request_budget
+from app.core.rate_limit import (
+    CounterStore,
+    charge_daily_tokens,
+    check_limit,
+    client_ip,
+    ensure_daily_budget_left,
+    get_counter_store,
+)
 from app.db.models.user import User
 from app.llm.router import LLMRouter
 from app.llm.schemas import TaskType, ComplexityLevel, LLMMessage
@@ -53,10 +63,21 @@ class ChatResponse(BaseModel):
 @router.post("", response_model=ChatResponse)
 async def chat_endpoint(
     req: ChatRequest,
-    current_user: Optional[User] = Depends(get_optional_current_user),
+    request: Request,
+    current_user: Optional[User] = Depends(get_chat_user),
     session: AsyncSession = Depends(get_db),
+    store: CounterStore = Depends(get_counter_store),
 ):
     start_time = time.perf_counter()
+    ip = client_ip(request)
+    if current_user is not None:
+        await check_limit(store, f"rl:chat:user:{current_user.id}", settings.RATE_LIMIT_CHAT_PER_MINUTE_USER, 60)
+        await check_limit(store, f"rl:chat:ip:{ip}", settings.RATE_LIMIT_CHAT_PER_MINUTE_IP, 60)
+        budget_key = f"user:{current_user.id}"
+    else:  # guest mode (GUEST_CHAT_ENABLED): much tighter, per IP
+        await check_limit(store, f"rl:chat:guest:{ip}", settings.RATE_LIMIT_GUEST_CHAT_PER_HOUR_IP, 3600)
+        budget_key = f"guest:{ip}"
+    await ensure_daily_budget_left(store, budget_key)
     conv_repo = ConversationRepository(session)
     is_authenticated = current_user is not None
     user_id = current_user.id if current_user else ""
@@ -109,6 +130,14 @@ async def chat_endpoint(
     # 5. Handle True Real-Time SSE Streaming if requested
     if req.stream:
         async def event_generator() -> AsyncGenerator[str, None]:
+            with request_budget() as budget:
+                try:
+                    async for chunk in _event_generator():
+                        yield chunk
+                finally:
+                    await charge_daily_tokens(store, budget_key, budget.used)
+
+        async def _event_generator() -> AsyncGenerator[str, None]:
             full_answer_parts: List[str] = []
             selected_provider = "groq"
             selected_model = "unknown"
@@ -430,7 +459,16 @@ async def chat_endpoint(
     }
 
     try:
-        final_state = await workflow.ainvoke(initial_state, config=thread_config)
+        with request_budget() as budget:
+            try:
+                final_state = await workflow.ainvoke(initial_state, config=thread_config)
+            finally:
+                await charge_daily_tokens(store, budget_key, budget.used)
+    except BudgetExceededError:
+        raise HTTPException(
+            status_code=429,
+            detail="This request needed more processing than allowed. Try a narrower question.",
+        )
     except Exception as e:
         logger.error(f"Graph execution failed request_id={get_request_id()}: {e!r}", exc_info=True)
         raise HTTPException(status_code=500, detail=public_error_detail())

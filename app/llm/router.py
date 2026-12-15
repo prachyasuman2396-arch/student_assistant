@@ -13,6 +13,8 @@ from app.llm.groq_client import GroqClient
 from app.llm.gemini_client import GeminiClient
 from app.core.config import settings
 from app.core.logging import logger
+from app.core.budget import current_budget, estimate_tokens
+from app.core.config import settings as _settings
 from app.core.observability import traceable
 
 
@@ -168,6 +170,28 @@ class LLMRouter:
         else:
             raise RuntimeError("No healthy LLM provider is currently available.")
 
+    @staticmethod
+    def _bounded_max_tokens(max_tokens: Optional[int]) -> int:
+        """Cap output tokens per call, and by what is left in the request budget."""
+        budget = current_budget()
+        if budget is not None:
+            budget.ensure_available()  # raises BudgetExceededError; never triggers fallback
+        cap = _settings.LLM_MAX_OUTPUT_TOKENS_PER_CALL
+        bounded = min(max_tokens or cap, cap)
+        if budget is not None:
+            bounded = min(bounded, max(budget.remaining, 1))
+        return bounded
+
+    @staticmethod
+    def _charge(messages: List[LLMMessage], tokens_used: Optional[int], output_text: str = "") -> None:
+        budget = current_budget()
+        if budget is None:
+            return
+        if tokens_used:
+            budget.charge(tokens_used)
+        else:
+            budget.charge(sum(estimate_tokens(m.content) for m in messages) + estimate_tokens(output_text))
+
     @traceable(name="llm_router_execute", run_type="llm")
     async def execute_with_fallback(
         self,
@@ -183,6 +207,7 @@ class LLMRouter:
         Executes query with the selected provider, and falls back gracefully
         if the primary provider encounters an error.
         """
+        max_tokens = self._bounded_max_tokens(max_tokens)
         routing_info = self.select_provider(
             task_type=task_type,
             complexity=complexity,
@@ -203,6 +228,7 @@ class LLMRouter:
                 timeout=routing_info.timeout_seconds,
             )
             self.record_success(routing_info.provider.value)
+            self._charge(messages, resp.tokens_used, resp.content)
             return resp
         except Exception as primary_error:
             self.record_failure(routing_info.provider.value)
@@ -228,6 +254,7 @@ class LLMRouter:
                         max_tokens=max_tokens,
                     )
                     self.record_success(routing_info.fallback_provider.value)
+                    self._charge(messages, fallback_resp.tokens_used, fallback_resp.content)
                     return fallback_resp
                 except Exception as fallback_error:
                     self.record_failure(routing_info.fallback_provider.value)
@@ -251,6 +278,27 @@ class LLMRouter:
         """
         Asynchronously stream tokens with automatic provider routing and fallback.
         """
+        max_tokens = self._bounded_max_tokens(max_tokens)
+        streamed: List[str] = []
+        try:
+            async for item in self._stream_with_fallback_inner(
+                task_type, messages, complexity, context_length, required_capabilities, temperature, max_tokens
+            ):
+                streamed.append(item["token"])
+                yield item
+        finally:
+            self._charge(messages, None, "".join(streamed))
+
+    async def _stream_with_fallback_inner(
+        self,
+        task_type: TaskType,
+        messages: List[LLMMessage],
+        complexity: ComplexityLevel,
+        context_length: int,
+        required_capabilities: Optional[List[Capability]],
+        temperature: float,
+        max_tokens: Optional[int],
+    ):
         routing_info = self.select_provider(
             task_type=task_type,
             complexity=complexity,

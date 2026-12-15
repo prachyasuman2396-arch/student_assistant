@@ -1,5 +1,6 @@
 import time
 from typing import Dict, Any, Optional
+from app.core import limits
 from app.graph.workers.base import BaseWorker
 from app.graph.state import Task, TaskResult, TaskStatus
 from app.research.service import ResearchService
@@ -22,7 +23,7 @@ class ResearchWorker(BaseWorker):
     async def execute(self, task: Task, context: Dict[str, Any]) -> TaskResult:
         start_time = time.perf_counter()
         query = task.input_mapping.get("query") or context.get("query") or task.description
-        max_results = task.input_mapping.get("max_results", 5)
+        max_results = limits.research_results(task.input_mapping.get("max_results"))
 
         try:
             articles = await self.research.search_literature(query=query, max_results=max_results)

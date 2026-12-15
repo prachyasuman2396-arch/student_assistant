@@ -1,6 +1,7 @@
 import time
 import asyncio
 from typing import Dict, Any, Optional, Callable
+from app.core import limits
 from app.graph.workers.base import BaseWorker
 from app.graph.state import Task, TaskResult, TaskStatus
 from app.core.logging import logger
@@ -41,7 +42,7 @@ class RAGWorker(BaseWorker):
         try:
             retriever = self.retriever_factory()
             call_res = None
-            top_k_val = task.input_mapping.get("top_k", 5)
+            top_k_val = limits.retrieval_top_k(task.input_mapping.get("top_k"))
 
             # Check for explicitly configured AsyncMock or coroutine methods
             if hasattr(retriever, "retrieve") and type(getattr(retriever, "retrieve")).__name__ == "AsyncMock":

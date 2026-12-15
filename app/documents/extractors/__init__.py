@@ -1,6 +1,6 @@
 import asyncio
 from concurrent.futures import ThreadPoolExecutor
-from typing import List, Optional
+from typing import List, Optional, Tuple
 from app.core.config import settings
 from app.core.logging import logger
 from app.documents.triage import DocumentTriageResult, PageTriage
@@ -10,6 +10,37 @@ from app.documents.extractors.gemini_extractor import GeminiVisionExtractor
 from app.documents.extractors.docling_extractor import DoclingTableExtractor
 
 _EXTRACTION_EXECUTOR = ThreadPoolExecutor(max_workers=settings.EXTRACTION_THREAD_POOL_SIZE)
+
+
+def apply_vision_budget(
+    pages: List[PageTriage], max_vision_pages: int
+) -> Tuple[List[PageTriage], int]:
+    """Cap the number of pages sent to Gemini vision for one document.
+
+    Pages are budgeted in page order. Past the cap, 'gemini' pages fall back to local
+    PyMuPDF text extraction and 'mixed' pages keep text and tables but skip figure
+    calls. Returns the adjusted pages and how many pages were downgraded.
+    """
+    used = 0
+    downgraded = 0
+    out: List[PageTriage] = []
+    for pt in pages:
+        uses_vision = pt.suggested_extractor == "gemini" or (
+            pt.suggested_extractor == "mixed" and pt.image_count > 0
+        )
+        if not uses_vision:
+            out.append(pt)
+            continue
+        if used < max_vision_pages:
+            used += 1
+            out.append(pt)
+            continue
+        downgraded += 1
+        if pt.suggested_extractor == "gemini":
+            out.append(pt.model_copy(update={"suggested_extractor": "pymupdf"}))
+        else:
+            out.append(pt.model_copy(update={"image_count": 0, "image_bboxes": []}))
+    return out, downgraded
 
 
 class ExtractionCoordinator:
@@ -104,7 +135,15 @@ class ExtractionCoordinator:
                     pt,
                 )
 
-        page_results = await asyncio.gather(*[_run_page(pt) for pt in triage_result.pages])
+        pages, downgraded = apply_vision_budget(
+            list(triage_result.pages), settings.MAX_VISION_PAGES_PER_DOCUMENT
+        )
+        if downgraded:
+            logger.warning(
+                f"Document {doc_id}: vision budget of {settings.MAX_VISION_PAGES_PER_DOCUMENT} pages reached; "
+                f"{downgraded} page(s) use local text extraction instead."
+            )
+        page_results = await asyncio.gather(*[_run_page(pt) for pt in pages])
         all_chunks: List[ExtractedChunk] = []
         for page_chunks in page_results:
             all_chunks.extend(page_chunks)

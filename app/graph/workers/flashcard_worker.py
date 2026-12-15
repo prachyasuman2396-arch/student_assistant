@@ -2,6 +2,7 @@ import json
 import re
 import time
 from typing import Dict, Any, Optional, Callable
+from app.core import limits
 from app.graph.workers.base import BaseWorker
 from app.graph.state import Task, TaskResult, TaskStatus
 from app.llm.router import LLMRouter
@@ -27,7 +28,7 @@ class FlashcardWorker(BaseWorker):
         start_time = time.perf_counter()
         query = task.input_mapping.get("query") or context.get("query") or task.description
         upstream_results = context.get("upstream_results", {})
-        count = task.input_mapping.get("count", 5)
+        count = limits.flashcard_count(task.input_mapping.get("count"))
         user_id = context.get("user_id", "")
 
         # Incorporate upstream synthesized evidence if present

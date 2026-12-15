@@ -3,6 +3,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.mcp.schemas import MCPToolSchema, MCPToolCategory
 from app.mcp.security import MCPSecurityValidator
 from app.core.safe_http import SafeHttpClient
+from app.core import limits
 from app.research.service import ResearchService
 from app.study.service import StudyService
 from app.rag.hybrid import HybridRetriever
@@ -322,7 +323,7 @@ class MCPToolRegistry:
     # ==========================================
     async def _handle_web_search(self, arguments: Dict[str, Any], user_id: str, session: AsyncSession, **kwargs) -> Any:
         query = arguments.get("query", "")
-        max_results = arguments.get("max_results", 5)
+        max_results = limits.research_results(arguments.get("max_results"))
         service = ResearchService()
         articles = await service.search_literature(query=query, max_results=max_results)
         return [a.model_dump() for a in articles]
@@ -344,28 +345,28 @@ class MCPToolRegistry:
 
     async def _handle_pubmed_search(self, arguments: Dict[str, Any], **kwargs) -> Any:
         query = arguments.get("query", "")
-        max_results = arguments.get("max_results", 5)
+        max_results = limits.research_results(arguments.get("max_results"))
         service = ResearchService()
         articles = await service.pubmed.search(query=query, max_results=max_results)
         return [a.model_dump() for a in articles]
 
     async def _handle_europe_pmc_search(self, arguments: Dict[str, Any], **kwargs) -> Any:
         query = arguments.get("query", "")
-        max_results = arguments.get("max_results", 5)
+        max_results = limits.research_results(arguments.get("max_results"))
         service = ResearchService()
         articles = await service.europe_pmc.search(query=query, max_results=max_results)
         return [a.model_dump() for a in articles]
 
     async def _handle_crossref_metadata(self, arguments: Dict[str, Any], **kwargs) -> Any:
         query = arguments.get("query", "")
-        max_results = arguments.get("max_results", 5)
+        max_results = limits.research_results(arguments.get("max_results"))
         service = ResearchService()
         articles = await service.crossref.search(query=query, max_results=max_results)
         return [a.model_dump() for a in articles]
 
     async def _handle_generate_quiz(self, arguments: Dict[str, Any], user_id: str, session: AsyncSession, **kwargs) -> Any:
         topic = arguments.get("topic", "")
-        num_q = arguments.get("num_questions", 3)
+        num_q = limits.mcq_count(arguments.get("num_questions"), default=3)
         diff = arguments.get("difficulty", "medium")
         service = StudyService(session)
         quiz = await service.generate_quiz(user_id=user_id, topic=topic, num_questions=num_q, difficulty=diff)
@@ -373,7 +374,7 @@ class MCPToolRegistry:
 
     async def _handle_generate_flashcards(self, arguments: Dict[str, Any], user_id: str, session: AsyncSession, **kwargs) -> Any:
         topic = arguments.get("topic", "")
-        count = arguments.get("count", 4)
+        count = limits.flashcard_count(arguments.get("count"), default=4)
         diff = arguments.get("difficulty", "medium")
         service = StudyService(session)
         cards = await service.generate_flashcards(user_id=user_id, topic=topic, count=count, difficulty=diff)
@@ -381,8 +382,8 @@ class MCPToolRegistry:
 
     async def _handle_generate_study_plan(self, arguments: Dict[str, Any], user_id: str, session: AsyncSession, **kwargs) -> Any:
         subject = arguments.get("subject", "")
-        weeks = arguments.get("duration_weeks", 4)
-        hours = arguments.get("target_hours_per_week", 10)
+        weeks = limits.clamp_int(arguments.get("duration_weeks"), 4, 52)
+        hours = limits.clamp_int(arguments.get("target_hours_per_week"), 10, 80)
         service = StudyService(session)
         return await service.generate_study_plan(user_id=user_id, subject=subject, duration_weeks=weeks, hours_per_week=hours)
 
@@ -394,7 +395,7 @@ class MCPToolRegistry:
     async def _handle_get_study_notes(self, arguments: Dict[str, Any], user_id: str, session: AsyncSession, **kwargs) -> Any:
         topic = arguments.get("topic")
         card_type = arguments.get("card_type")
-        limit = arguments.get("limit", 20)
+        limit = limits.clamp_int(arguments.get("limit"), 20, 50)
         service = StudyService(session)
         cards = await service.repo.list_by_user(user_id=user_id, topic=topic, card_type=card_type, limit=limit)
         return [
@@ -413,14 +414,14 @@ class MCPToolRegistry:
     async def _handle_search_documents(self, arguments: Dict[str, Any], user_id: str, session: AsyncSession, **kwargs) -> Any:
         query = arguments.get("query", "")
         doc_id = arguments.get("document_id")
-        top_k = arguments.get("top_k", 5)
+        top_k = limits.retrieval_top_k(arguments.get("top_k"))
         retriever = HybridRetriever(session=session)
         chunks = await retriever.retrieve(query=query, user_id=user_id, document_id=doc_id, top_k=top_k)
         return [c.model_dump() for c in chunks]
 
     async def _handle_search_study_memories(self, arguments: Dict[str, Any], user_id: str, session: AsyncSession, **kwargs) -> Any:
         query = arguments.get("query", "")
-        limit = arguments.get("limit", 5)
+        limit = limits.clamp_int(arguments.get("limit"), 5, 20)
         repo = MemoryRepository(session)
         mems = await repo.search_memories(user_id=user_id, query=query, limit=limit)
         return [
@@ -431,7 +432,7 @@ class MCPToolRegistry:
     async def _handle_get_conversation_context(self, arguments: Dict[str, Any], user_id: str, session: AsyncSession, conversation_id: Optional[str] = None, **kwargs) -> Any:
         if not conversation_id:
             return []
-        limit = arguments.get("limit", 10)
+        limit = limits.clamp_int(arguments.get("limit"), 10, 50)
         repo = ConversationRepository(session)
         messages = await repo.get_messages(conversation_id=conversation_id, user_id=user_id)
         return [{"role": m.role, "content": m.content, "created_at": str(m.created_at)} for m in messages[-limit:]]
