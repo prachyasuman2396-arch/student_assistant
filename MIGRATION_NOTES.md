@@ -1,4 +1,65 @@
-# Memory Subsystem Migration Notes (Dual-Write → Cutover)
+# Migration Notes
+
+## Security hardening (Phase 1): breaking and behavior changes
+
+Apply migration `009_user_token_version` (`alembic upgrade head`) before deploying.
+
+### API
+- **Chat requires login.** `POST /api/v1/chat` (stream and non-stream) returns 401 without a valid
+  access token. Guest chat exists only when `GUEST_CHAT_ENABLED=true`, with a per-IP hourly limit.
+  An invalid or expired token is now 401 instead of silently falling back to guest.
+- **Access tokens last 15 minutes** (was 24 hours) and carry `type` and `ver` claims. Tokens issued
+  before this release are rejected: every user signs in once after the upgrade.
+- **New endpoints:** `POST /api/v1/auth/refresh` (uses the `sa_refresh` httpOnly cookie, rotates it;
+  each refresh token is single-use and replaying one revokes all of that user's sessions),
+  `POST /api/v1/auth/logout`, `POST /api/v1/auth/logout-all`.
+  Login and register responses gain `expires_in` and set the refresh cookie; the body is otherwise unchanged.
+  Clients must send `credentials: "include"` on login, register, refresh and logout. The cookie is
+  `SameSite=strict`, so the UI and API must be same-site (for example app.example.com and api.example.com).
+- **Rate limits** return 429 with `Retry-After` on chat, study, MCP, web research, uploads,
+  consolidation and auth. If Redis is unreachable these endpoints return 503 (fail closed).
+- **Login lockout:** after `LOGIN_MAX_FAILURES` failures an account is locked for
+  `LOGIN_LOCKOUT_MINUTES` (429, same message for unknown email and wrong password).
+- **Password policy on register:** 12 to 72 bytes, not a common password, at least 5 distinct
+  characters, must not contain the email name. Existing passwords keep working.
+- **Uploads:** encrypted, unreadable or longer than `MAX_UPLOAD_PAGES` PDFs are refused (400/413).
+- **Errors:** 500 responses are `{"detail": "...", "request_id": "..."}`; the SSE `error` event
+  carries `request_id`; every response has an `X-Request-ID` header. Internal error text is no
+  longer returned (chat, documents, aggregator failures, MCP tool failures, health).
+- **MCP / memories:** `POST /api/v1/memories` returns 422 for unknown types, over-long content,
+  links, or instruction-like text. MCP SSRF refusals are 403 `Security Policy Violation: ...`.
+- Sizes chosen by the LLM or the client (MCQ/flashcard counts, `top_k`, `max_results`, sub-queries,
+  study-plan weeks/hours) are clamped to server maximums instead of honored.
+
+### Configuration
+- Startup fails outside `ENVIRONMENT` in {development, dev, local, test} when: `JWT_SECRET_KEY`
+  is a default or shorter than 32 bytes; a database password is a default or shorter than 16
+  characters; `REDIS_URL` / `CELERY_*` have no password.
+- `CORS_ORIGINS` must list explicit origins: `*` refuses startup.
+- `S3_ENDPOINT_URL` / `S3_BUCKET` refuse startup: the unauthenticated object-storage PUT was removed
+  (and never worked with the worker). Uploads use `UPLOAD_STORAGE_DIR`, shared by API and worker.
+- `DEBUG` defaults to false. `WEB_WORKER_PLAYWRIGHT_ENABLED` defaults to false.
+- New settings (see `.env.example`): `REDIS_URL`, `TRUST_PROXY_HEADERS`, `GUEST_CHAT_ENABLED`,
+  `RATE_LIMIT_*`, `LOGIN_*`, `PASSWORD_MIN_LENGTH`, `LLM_MAX_*`, `USER_DAILY_TOKEN_BUDGET`, `MAX_*`,
+  `REFRESH_TOKEN_EXPIRE_DAYS`, `REFRESH_COOKIE_*`.
+
+### Deployment
+- `docker-compose.yml` needs `POSTGRES_PASSWORD` and `REDIS_PASSWORD` in `.env` and no longer
+  publishes Postgres or Redis. The default DB user is now `student_app`; an existing volume keeps
+  the user it was created with, so set `POSTGRES_USER=postgres` (and its current password) when
+  reusing old data. Use `make dev-services` for loopback ports in development.
+- Uploads moved from the `./uploads` bind mount to the `uploads` named volume. Copy existing files
+  into it, or keep the bind mount, before deploying, or queued documents will not be found.
+
+### Code
+- `app.mcp.security.validate_url_safe` was removed; use `app.core.safe_http.SafeHttpClient` /
+  `check_url`. All outbound fetches go through `SafeHttpClient` (https on 443 only, DNS pinned,
+  redirects re-validated).
+- `get_optional_current_user` no longer reads `app.dependency_overrides`; tests override
+  `get_chat_user` instead.
+- `app.graph` and `app.memory` export their names lazily (PEP 562); `from app.graph import X` still works.
+
+## Memory subsystem (dual-write → cutover)
 
 ## Phase 1: Schema Creation (Completed — `006_normalized_memory_schema`)
 - Added normalized identity (`academic_levels`, `institutions`, `user_profiles`), study artifacts (`flashcards`, `flashcard_reviews`, `quiz_*`), citations (`message_citations`), and 4-tier memory tables (`semantic_memories`, `episodic_events`, `procedural_memories`, `consolidation_jobs`).

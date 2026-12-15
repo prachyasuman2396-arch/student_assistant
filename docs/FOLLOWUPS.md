@@ -31,3 +31,25 @@ Each entry names where it was found and which phase should own it.
   redis, playwright, ...). Decide on one source of truth. Owner: **Phase 7.3** (Docker / packaging).
 - `evaluation/run_eval.py` offline mode is tautological; `eval.yml` still runs it but no longer runs tests.
   Owner: **Phase 8.1**.
+
+## Found in Phase 1
+
+- **Real object storage.** S3/MinIO support was removed rather than fixed: it used an unauthenticated
+  PUT and the worker can only read local paths. If multi-host deployment needs it, add a boto3
+  backend with signed requests and have the worker download to a temp file. Owner: **Phase 7**.
+- **Containers run as root** and the image installs Chromium even though Playwright is now off by
+  default. Owner: **Phase 7** (Docker / packaging).
+- **Frontend was changed without being built or type-checked** (no Node on the dev machine):
+  `frontend/src/services/api.ts` (in-memory token, refresh cookie) and `AppShell.tsx`. CI has no
+  frontend job. Add `npm ci && npm run lint && npx tsc --noEmit && npm run build`. Owner: **Phase 9**.
+- **CI Redis has no password**: GitHub service containers cannot pass `--requirepass`, so the
+  "anonymous client refused" integration test skips in CI. Start Redis in a step instead if wanted.
+  Owner: **Phase 9**.
+- **Dead code with an unsafe path:** `app/documents/service.py` `DocumentService.ingest_pdf` is not
+  called anywhere (its file name is now server-generated). Delete it. Owner: **Phase 9**.
+- **Regex prompt sanitizer** (`app/prompts/sanitizer.py`, `app/research/service.py`,
+  `app/mcp/security.py`) duplicates logic and is now defense in depth only. Consolidate. Owner: **Phase 9**.
+- **Memory-poisoning heuristics** in `app/memory/validation.py` are deliberately narrow; add an
+  adversarial eval set for memory writes. Owner: **Phase 8**.
+- **Per-user daily token budget covers chat only.** Study, MCP and consolidation calls are bounded by
+  the per-request budget and rate limits but not charged to the daily budget. Owner: **Phase 2.9**.

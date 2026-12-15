@@ -156,7 +156,26 @@ erDiagram
 Peer worker under the Deterministic Orchestrator for fetching, validating, compressing, and corroborating general-web dental/medical guidelines (ADA, FDA, CDC, DailyMed) and recent news. See [WEB_WORKER.md](WEB_WORKER.md) for the full architecture diagram, 7-layer validation & SSRF security model, credibility rubric, environment variables, and incident runbooks.
 
 - **Planner Dispatch Rules**: Included for queries mentioning `"latest"`, `"guidelines"`, `"current recommendation"`, `"recent"`, `"FDA"`, `"ADA"`, `"drug label"`, `"package insert"`, `"news"`, or licensure; runs in parallel with `"research"` (PubMed) when evidence synthesis is requested.
-- **Security & Isolation**: `https://`-only SSRF guard with DNS IP pinning, `robots.txt` respect, `app/prompts/sanitizer.py` prompt-injection defense, `<untrusted_web_evidence>` fencing, per-user daily caps (`WEB_WORKER_PER_USER_DAILY_CAP`), and `user_id`-scoped `web_evidence_cards` in PostgreSQL + pgvector.
+- **Security & Isolation**: `https://`-only SSRF guard with DNS IP pinning, `robots.txt` respect, nonce-delimited `<untrusted_data>` fencing of page text (`app/prompts/fencing.py`), per-user daily caps in Redis (`WEB_WORKER_PER_USER_DAILY_CAP`), and `user_id`-scoped `web_evidence_cards` in PostgreSQL + pgvector.
+
+---
+
+## 🔒 Security model
+
+- **Outbound fetches** (web worker, robots.txt, MCP `fetch_web_page`, Playwright sub-requests) go through
+  `app/core/safe_http.py`: https on port 443 only, every DNS answer must be a public address, the connection is
+  pinned to the validated IP, and each redirect is re-validated. Playwright is off by default.
+- **Auth:** chat requires login. Access tokens last 15 minutes; refresh tokens are single-use httpOnly cookies,
+  and reuse revokes every session (`users.token_version`). Login lockout and a password policy apply.
+- **Limits:** Redis-backed per-user and per-IP rate limits (fail closed), per-request and daily LLM token
+  budgets, server-side caps on every LLM-chosen size, upload page caps and a vision page budget.
+- **Prompt injection:** untrusted text (documents, papers, web pages, tool output, history, memories,
+  profile) goes in nonce-delimited `<untrusted_data>` blocks under an explicit instruction hierarchy, never in
+  the system prompt. Memory writes are validated on every path.
+- **Config:** startup fails outside development on default or weak secrets, password-less Redis or `*` CORS.
+  Errors return a request ID, never internals.
+
+See [MIGRATION_NOTES.md](MIGRATION_NOTES.md) for what changed for clients and deployments.
 
 ---
 
@@ -251,7 +270,10 @@ CI (`.github/workflows/ci.yml`) runs lint and type checks, the unit tests with a
 |---|---|---|
 | `GET` | `/health` | Application, database, pgvector, and LLM readiness checks |
 | `POST` | `/api/v1/auth/register` | Register a new dental student account |
-| `POST` | `/api/v1/auth/login` | Authenticate and obtain JWT access token |
+| `POST` | `/api/v1/auth/login` | Authenticate: 15-minute access token in the body, refresh token in an httpOnly cookie |
+| `POST` | `/api/v1/auth/refresh` | Rotate the refresh cookie and get a new access token |
+| `POST` | `/api/v1/auth/logout` | End this session (burns the refresh token) |
+| `POST` | `/api/v1/auth/logout-all` | Revoke every session for the current user |
 | `GET` | `/api/v1/auth/me` | Fetch authenticated student profile |
 | `POST` | `/api/v1/conversations` | Create a new study session thread |
 | `GET` | `/api/v1/conversations` | List conversation threads for current student |
