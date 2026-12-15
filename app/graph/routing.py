@@ -11,7 +11,8 @@ def route_after_plan_validation(
     Routes after plan validation:
     - If plan is valid: proceeds to orchestrator.
     - If plan is invalid and revision attempts < MAX_PLAN_REVISIONS: loops back to planner with feedback.
-    - If plan is invalid and revisions exhausted: proceeds to orchestrator which applies safe fallback.
+    - Revisions exhausted never reaches here invalid: validate_plan replaces the plan
+      with the heuristic plan first.
     """
     is_valid = state.get("plan_is_valid", False)
     revisions = state.get("plan_revision_count", 0)
@@ -22,7 +23,8 @@ def route_after_plan_validation(
     if revisions < MAX_PLAN_REVISIONS:
         return "planner"
 
-    return "orchestrator"
+    # validate_plan swaps in the heuristic plan once revisions run out, so this is a bug.
+    raise RuntimeError("An invalid plan reached routing after the revision budget was spent.")
 
 
 # Legacy routing preserved for backwards compatibility with tests

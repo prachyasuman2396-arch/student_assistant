@@ -2,12 +2,15 @@ import json
 import re
 from typing import Dict, Any, Optional, Callable
 from app.graph.state import (
+    TURN_RESET,
     AgentState,
     ExecutionPlan,
     Task,
     TaskResult,
     TaskStatus,
 )
+from app.graph.metrics import GRAPH_METRICS
+from app.graph.routing import MAX_PLAN_REVISIONS
 from app.graph.planner import PlannerAgent
 from app.graph.validator import PlanValidator
 from app.graph.orchestrator import Orchestrator
@@ -30,7 +33,36 @@ from app.prompts.research import RESEARCH_SYNTHESIS_SYSTEM_PROMPT
 from app.research.service import ResearchService
 from app.core.logging import logger
 
-MAX_PLAN_REVISIONS = 2
+
+
+def turn_reset_update() -> Dict[str, Any]:
+    """Values every per-turn channel takes at the start of a turn, so nothing computed for an
+    earlier turn of the same thread (restored by the checkpointer) can reach this one."""
+    return {
+        "task_results": [TURN_RESET],
+        "completed_task_ids": [TURN_RESET],
+        "failed_task_ids": [TURN_RESET],
+        "plan": None,
+        "plan_is_valid": False,
+        "plan_validation_error": None,
+        "plan_revision_count": 0,
+        "plan_fallback_used": False,
+        "intent": "tutor",
+        "task_complexity": "low",
+        "search_query": None,
+        "citations": {},
+        "study_artifacts": [],
+        "retrieved_chunks": [],
+        "research_sources": [],
+        "final_answer": "",
+        "answer": "",
+        "extracted_memories": [],
+        "selected_provider": None,
+        "selected_model": None,
+        "error": None,
+        "retry_count": 0,
+        "evidence_sufficient": True,
+    }
 
 
 class DentalGraphNodes:
@@ -104,26 +136,20 @@ class DentalGraphNodes:
         trimmed_messages = mem_svc.trim_messages(messages, max_messages=12)
         memory_bundle = await mem_svc.retrieve_memories_for_query(user_id=user_id, query=last_query)
 
-        profile_data = state.get("profile") or memory_bundle.get("profile")
+        # Always the profile as stored now, never one restored from an earlier turn's checkpoint.
+        profile_data = memory_bundle.get("profile") or None
         semantic_mems = memory_bundle.get("semantic_memories") or []
         episodic_mems = memory_bundle.get("episodic_memories") or []
         procedural_mems = memory_bundle.get("procedural_memories") or []
 
         return {
+            **turn_reset_update(),
             "messages": trimmed_messages,
             "profile": profile_data,
             "semantic_memories": semantic_mems,
             "long_term_memories": semantic_mems,  # Legacy alias
             "episodic_memories": episodic_mems,
             "procedural_memories": procedural_mems,
-            "plan_revision_count": 0,
-            "plan_is_valid": False,
-            "plan_validation_error": None,
-            "retry_count": state.get("retry_count", 0),
-            "citations": state.get("citations", {}),
-            "retrieved_chunks": state.get("retrieved_chunks", []),
-            "research_sources": state.get("research_sources", []),
-            "evidence_sufficient": True,
         }
 
     # Backward compatibility alias
@@ -184,24 +210,54 @@ class DentalGraphNodes:
                 "plan_revision_count": revision_count + 1,
             }
 
-        try:
-            plan = ExecutionPlan.model_validate(plan_raw)
-            is_valid, error = self.validator.validate(plan)
-        except Exception as e:
-            is_valid, error = False, str(e)
-
+        is_valid, error = self._check_plan(plan_raw)
         if is_valid:
             return {
                 "plan_is_valid": True,
                 "plan_validation_error": None,
             }
-        else:
-            logger.warning(f"Plan validation rejected (attempt {revision_count+1}): {error}")
+
+        attempts = revision_count + 1
+        logger.warning(f"Plan validation rejected (attempt {attempts}/{MAX_PLAN_REVISIONS}): {error}")
+        if attempts < MAX_PLAN_REVISIONS:
             return {
                 "plan_is_valid": False,
                 "plan_validation_error": error,
-                "plan_revision_count": revision_count + 1,
+                "plan_revision_count": attempts,
             }
+
+        # Revisions exhausted: never execute the rejected plan; use the deterministic one.
+        fallback = self._fallback_plan(state, reason=error)
+        return {
+            "plan": fallback.model_dump(),
+            "plan_is_valid": True,
+            "plan_fallback_used": True,
+            "plan_validation_error": None,
+            "plan_revision_count": attempts,
+        }
+
+    def _check_plan(self, plan_raw: Any) -> "tuple[bool, Optional[str]]":
+        if not plan_raw:
+            return False, "Plan is missing from state."
+        try:
+            return self.validator.validate(ExecutionPlan.model_validate(plan_raw))
+        except Exception as e:
+            return False, str(e)
+
+    def _fallback_plan(self, state: AgentState, reason: Optional[str]) -> ExecutionPlan:
+        query = self._turn_query(state)
+        plan = self.planner._build_heuristic_plan(query, state.get("document_id"))
+        ok, err = self.validator.validate(plan)
+        if not ok:  # a bug in the heuristic planner, not a model failure: fail loudly
+            raise RuntimeError(f"Heuristic fallback plan is invalid: {err}")
+        GRAPH_METRICS.plan_fallbacks += 1
+        logger.warning(f"Using heuristic fallback plan ({reason})")
+        return plan
+
+    @staticmethod
+    def _turn_query(state: AgentState) -> str:
+        messages = state.get("messages", [])
+        return state.get("standalone_query") or (messages[-1].get("content", "") if messages else "")
 
     # =========================================================================
     # PHASE 4: Deterministic Orchestrator Node
@@ -214,11 +270,12 @@ class DentalGraphNodes:
         user_id = state.get("user_id", "")
         document_id = state.get("document_id")
 
-        if not plan_raw:
-            # Fallback direct execution
-            plan = self.planner._build_heuristic_plan(last_query, document_id)
-        else:
+        # Re-validate here too: nothing reaches the workers unless it passes the validator.
+        is_valid, error = self._check_plan(plan_raw)
+        if is_valid and state.get("plan_is_valid", False):
             plan = ExecutionPlan.model_validate(plan_raw)
+        else:
+            plan = self._fallback_plan(state, reason=error or "plan not marked valid")
 
         context = {
             "query": last_query,
