@@ -115,12 +115,10 @@ class GraphRuntime:
 def build_runtime(
     checkpointer: BaseCheckpointSaver, router: Any = None, research_service: Any = None, redis_client: Any = None
 ) -> GraphRuntime:
-    from app.db.repositories.episodic_repo import EpisodicRepository
-    from app.db.repositories.memory_repo import MemoryRepository
-    from app.db.repositories.profile_repo import ProfileRepository
     from app.graph.nodes import DentalGraphNodes
     from app.graph.workflow import create_study_graph
     from app.llm.router import LLMRouter
+    from app.memory.service import MemoryService
     from app.research.web.worker import WebWorker
     from app.rag.retriever import HybridRAGRetriever
     from app.research.service import ResearchService
@@ -133,9 +131,8 @@ def build_runtime(
         research_service=research_service,
         # Each retrieval leg (dense, full-text) gets its own session so they can run concurrently.
         retriever_factory=lambda: HybridRAGRetriever(session_factory=new_session),
-        profile_repo_factory=lambda: ProfileRepository(new_session()),
-        memory_repo_factory=lambda: MemoryRepository(new_session()),
-        episodic_repo_factory=lambda: EpisodicRepository(new_session()),
+        # Memory reads/writes open their own short-lived sessions (normalized schema, Phase 5).
+        memory_service=MemoryService(router=router, session_factory=new_session),
         study_service_factory=lambda: StudyService(new_session(), router=router),
         # The web worker caches pages/robots.txt in Redis and stores evidence cards in
         # Postgres; without these it silently did neither (Phase 4.4).

@@ -48,8 +48,8 @@ async def test_memory_retriever_cross_tenant_returns_empty():
     ctx = await retriever.retrieve(user_id="tenant-user-B", query="pulpitis")
 
     assert ctx.semantic_memories == []
-    assert ctx.procedural_memories == []
-    assert mock_db.execute.call_count == 2
+    assert ctx.procedural_memories == [] and ctx.episodic_memories == []
+    assert mock_db.execute.call_count == 3  # semantic, episodic, procedural
     for call in mock_db.execute.call_args_list:
         sql = str(call.args[0])
         assert "user_id" in sql

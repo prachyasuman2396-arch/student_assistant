@@ -7,7 +7,6 @@ from app.core import limits
 from app.research.service import ResearchService
 from app.study.service import StudyService
 from app.rag.retriever import HybridRAGRetriever
-from app.db.repositories.memory_repo import MemoryRepository
 from app.db.repositories.conversation_repo import ConversationRepository
 
 
@@ -422,11 +421,13 @@ class MCPToolRegistry:
     async def _handle_search_study_memories(self, arguments: Dict[str, Any], user_id: str, session: AsyncSession, **kwargs) -> Any:
         query = arguments.get("query", "")
         limit = limits.clamp_int(arguments.get("limit"), 5, 20)
-        repo = MemoryRepository(session)
-        mems = await repo.search_memories(user_id=user_id, query=query, limit=limit)
+        from app.memory.retrieval import NormalizedMemoryRetriever
+
+        ctx = await NormalizedMemoryRetriever(session).retrieve(user_id=user_id, query=query, top_k=limit)
+        await session.commit()
         return [
-            {"id": m.id, "topic": m.topic, "memory_type": m.memory_type, "content": m.content, "importance": m.importance}
-            for m in mems
+            {"id": m["id"], "memory_type": m["memory_type"], "content": m["content"], "confidence": m["confidence"]}
+            for m in ctx.semantic_memories
         ]
 
     async def _handle_get_conversation_context(self, arguments: Dict[str, Any], user_id: str, session: AsyncSession, conversation_id: Optional[str] = None, **kwargs) -> Any:

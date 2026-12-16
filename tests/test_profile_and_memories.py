@@ -5,9 +5,8 @@ from app.main import app
 from app.api.dependencies import get_current_user, get_db
 from app.db.models.user import User
 from app.db.models.profile import UserProfile
-from app.db.models.memory import LongTermMemory
+from app.db.models.memory.semantic import SemanticMemory
 from app.db.repositories.profile_repo import ProfileRepository
-from app.db.repositories.memory_repo import MemoryRepository
 
 
 @pytest.fixture
@@ -84,50 +83,6 @@ async def test_profile_repository_create_and_update():
 
 
 @pytest.mark.asyncio
-async def test_memory_repository_deduplication():
-    session = AsyncMock()
-    repo = MemoryRepository(session)
-
-    # 1. Existing memory found -> deduplicate
-    existing_mem = LongTermMemory(
-        id="mem-100",
-        user_id="usr-stud-001",
-        memory_type="study_goal",
-        content="Prepare for operating systems exam",
-        topic="OS",
-        importance=2,
-    )
-    mock_res = MagicMock()
-    mock_res.scalar_one_or_none.return_value = existing_mem
-    session.execute = AsyncMock(return_value=mock_res)
-
-    result = await repo.add_memory(
-        user_id="usr-stud-001",
-        memory_type="study_goal",
-        content="Prepare for operating systems exam",
-        topic="OS",
-    )
-
-    assert result.id == "mem-100"
-    session.add.assert_not_called()  # Deduplicated!
-
-
-@pytest.mark.asyncio
-async def test_memory_repository_user_isolation(student_user_1, student_user_2):
-    session = AsyncMock()
-    repo = MemoryRepository(session)
-
-    # Attempt to delete student_user_1's memory by student_user_2
-    mock_res = MagicMock()
-    mock_res.rowcount = 0  # 0 rows affected due to user_id filter
-    session.execute = AsyncMock(return_value=mock_res)
-
-    deleted = await repo.delete_memory(memory_id="mem-100", user_id=student_user_2.id)
-    assert deleted is False
-    session.delete.assert_not_called()
-
-
-@pytest.mark.asyncio
 async def test_profile_api_endpoints(student_user_1):
     app.dependency_overrides[get_current_user] = lambda: student_user_1
     mock_db = AsyncMock()
@@ -173,52 +128,45 @@ async def test_profile_api_endpoints(student_user_1):
 
 @pytest.mark.asyncio
 async def test_memories_api_endpoints(student_user_1):
+    from datetime import datetime, timezone
+
+    from app.memory import admin
+
     app.dependency_overrides[get_current_user] = lambda: student_user_1
-    mock_db = AsyncMock()
-    app.dependency_overrides[get_db] = lambda: mock_db
+    app.dependency_overrides[get_db] = lambda: AsyncMock()
+    now = datetime.now(timezone.utc)
+    sample = SemanticMemory(id="mem-999", user_id=student_user_1.id, memory_type="profile_fact",
+                            content="Remember prior and posterior distributions formulas",
+                            content_summary="Prior and posterior formulas", confidence=0.9, is_active=True,
+                            recall_count=0, created_at=now, updated_at=now)
 
-    sample_mem = LongTermMemory(
-        id="mem-999",
-        user_id=student_user_1.id,
-        memory_type="saved_topic",
-        topic="Bayesian Inference",
-        content="Remember prior and posterior distributions formulas",
-        importance=2,
-    )
-
-    with patch.object(MemoryRepository, "get_memories", new_callable=AsyncMock) as mock_list, \
-         patch.object(MemoryRepository, "add_memory", new_callable=AsyncMock) as mock_add, \
-         patch.object(MemoryRepository, "delete_memory", new_callable=AsyncMock) as mock_del:
-
-        mock_list.return_value = [sample_mem]
-        mock_add.return_value = sample_mem
-        mock_del.return_value = True
-
+    with patch.object(admin, "list_tier", AsyncMock(return_value=[sample])) as mock_list, \
+         patch("app.memory.update.NormalizedMemoryUpdater.add_semantic_memory", AsyncMock(return_value="mem-999")) as mock_add, \
+         patch.object(admin, "delete_one", AsyncMock(return_value=True)) as mock_del, \
+         patch.object(admin, "delete_all_user_memory", AsyncMock(return_value={"semantic_memories": 1})) as mock_all:
         transport = ASGITransport(app=app)
         async with AsyncClient(transport=transport, base_url="http://test") as client:
-            # GET /api/v1/memories
-            list_res = await client.get("/api/v1/memories")
-            assert list_res.status_code == 200
-            data = list_res.json()
-            assert len(data) == 1
-            assert data[0]["topic"] == "Bayesian Inference"
+            data = (await client.get("/api/v1/memories")).json()
+            assert data[0]["topic"] == "Prior and posterior formulas" and data[0]["importance"] == 3
 
-            # POST /api/v1/memories
-            post_res = await client.post(
-                "/api/v1/memories",
-                json={
-                    "memory_type": "saved_topic",
-                    "topic": "Bayesian Inference",
-                    "content": "Remember prior and posterior distributions formulas",
-                    "importance": 2,
-                },
-            )
-            assert post_res.status_code == 201
-            assert post_res.json()["id"] == "mem-999"
+            # "remember this": legacy type names still accepted
+            post_res = await client.post("/api/v1/memories",
+                                         json={"memory_type": "saved_topic", "content": sample.content})
+            assert post_res.status_code == 201 and post_res.json()["id"] == "mem-999"
+            assert mock_add.await_args.kwargs["memory_type"] == "profile_fact"
 
-            # DELETE /api/v1/memories/mem-999
             del_res = await client.delete("/api/v1/memories/mem-999")
-            assert del_res.status_code == 200
-            assert del_res.json()["deleted"] is True
+            assert del_res.status_code == 200 and del_res.json()["deleted"] is True
+            mock_del.assert_awaited_with(mock_del.await_args.args[0], student_user_1.id, "semantic", "mem-999")
+
+            assert (await client.delete("/api/v1/memories/episodic/ev-1")).status_code == 204
+            assert mock_del.await_args.args[2:] == ("episodic", "ev-1")
+
+            assert (await client.delete("/api/v1/memories?confirm=yes")).status_code == 400
+            mock_all.assert_not_awaited()
+            ok = await client.delete("/api/v1/memories?confirm=delete-all-my-memories")
+            assert ok.status_code == 200 and ok.json()["deleted"] == {"semantic_memories": 1}
+            mock_all.assert_awaited_once()
+            assert mock_list.await_args.args[1] == student_user_1.id
 
     app.dependency_overrides.clear()

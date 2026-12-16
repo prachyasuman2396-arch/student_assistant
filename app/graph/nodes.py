@@ -105,9 +105,6 @@ class DentalGraphNodes:
         router: LLMRouter,
         research_service: Optional[ResearchService] = None,
         retriever_factory: Optional[Callable[[], Any]] = None,
-        profile_repo_factory: Optional[Callable[[], Any]] = None,
-        memory_repo_factory: Optional[Callable[[], Any]] = None,
-        episodic_repo_factory: Optional[Callable[[], Any]] = None,
         study_service_factory: Optional[Callable[[], Any]] = None,
         web_worker: Optional[Any] = None,
         memory_service: Optional[MemoryService] = None,
@@ -115,9 +112,6 @@ class DentalGraphNodes:
         self.router = router
         self.research = research_service or ResearchService()
         self.retriever_factory = retriever_factory
-        self.profile_repo_factory = profile_repo_factory
-        self.memory_repo_factory = memory_repo_factory
-        self.episodic_repo_factory = episodic_repo_factory
         self.study_service_factory = study_service_factory
 
         # Initialize core components
@@ -141,17 +135,10 @@ class DentalGraphNodes:
         self.memory_service = memory_service
 
     def _get_memory_service(self) -> MemoryService:
-        if self.memory_service:
-            return self.memory_service
-        p_repo = self.profile_repo_factory() if self.profile_repo_factory else None
-        m_repo = self.memory_repo_factory() if self.memory_repo_factory else None
-        e_repo = self.episodic_repo_factory() if self.episodic_repo_factory else None
-        return MemoryService(
-            router=self.router,
-            profile_repo=p_repo,
-            memory_repo=m_repo,
-            episodic_repo=e_repo,
-        )
+        if self.memory_service is None:
+            # Without a session factory the service reads and writes nothing (unit tests, scripts).
+            self.memory_service = MemoryService(router=self.router)
+        return self.memory_service
 
     # =========================================================================
     # PHASE 1: Memory Retrieval Node
@@ -388,6 +375,21 @@ class DentalGraphNodes:
         artifacts = state.get("study_artifacts", [])
         session_id = state.get("conversation_id")
 
+        extra_events = []
+        for tr in state.get("task_results", []):
+            if tr.get("worker") == "web" and tr.get("status") == TaskStatus.COMPLETED:
+                out = tr.get("output") or {}
+                cards = out.get("cards", [])
+                extra_events.append({
+                    "event_type": "web_research",
+                    "payload": {
+                        "summary": f"Web research on '{last_query[:80]}': {len(cards)} evidence cards "
+                                   f"({out.get('corroborated_claims_count', 0)} corroborated).",
+                        "sub_queries": out.get("sub_queries", []),
+                        "sources_used": [c.get("source_url") for c in cards],
+                    },
+                })
+
         mem_svc = self._get_memory_service()
         update_result = await mem_svc.extract_and_update_memories(
             user_id=user_id,
@@ -395,28 +397,8 @@ class DentalGraphNodes:
             final_answer=final_answer,
             study_artifacts=artifacts,
             session_id=session_id,
+            extra_events=extra_events,
         )
-
-        # Log web_research_performed episodic event when WebWorker ran
-        if mem_svc.episodic_repo and user_id:
-            for tr in state.get("task_results", []):
-                if tr.get("worker") == "web" and tr.get("status") == TaskStatus.COMPLETED:
-                    out = tr.get("output") or {}
-                    try:
-                        await mem_svc.episodic_repo.add_episode(
-                            user_id=user_id,
-                            event_type="web_research_performed",
-                            topic=last_query[:100] or "Web Research",
-                            summary=f"Web research performed with {len(out.get('cards', []))} cards ({out.get('corroborated_claims_count', 0)} corroborated).",
-                            details_json={
-                                "sub_queries": out.get("sub_queries", []),
-                                "sources_used": [c.get("source_url") for c in out.get("cards", [])],
-                                "corroborated_claims_count": out.get("corroborated_claims_count", 0),
-                            },
-                            session_id=session_id,
-                        )
-                    except Exception as we:
-                        logger.warning(f"Could not log web_research_performed episode: {we}")
 
         return {
             "extracted_memories": update_result.get("semantic", []) + update_result.get("episodic", []),

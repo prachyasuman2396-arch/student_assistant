@@ -1,140 +1,97 @@
+"""MemoryService on the normalized schema: windowing, retrieval wiring, turn recording."""
+from unittest.mock import AsyncMock, MagicMock, patch
+
 import pytest
-from unittest.mock import AsyncMock, MagicMock
-from app.memory.service import MemoryService
+
 from app.llm.schemas import LLMResponse, ProviderName
+from app.memory.retrieval import MemoryContext
+from app.memory.service import MemoryService
 
 
-@pytest.mark.asyncio
-async def test_memory_service_trim_messages():
-    svc = MemoryService()
+def _router(content):
+    r = MagicMock()
+    r.execute_with_fallback = AsyncMock(return_value=LLMResponse(content=content, provider=ProviderName.GROQ, model="m"))
+    return r
+
+
+def _session():
+    s = AsyncMock()
+    s.add = MagicMock()
+    return s
+
+
+def test_memory_service_trim_messages():
     messages = [{"role": "user", "content": f"msg {i}"} for i in range(25)]
-    trimmed = svc.trim_messages(messages, max_messages=8)
-    assert len(trimmed) == 8
-    assert trimmed[0]["content"] == "msg 17"
-    assert trimmed[-1]["content"] == "msg 24"
+    trimmed = MemoryService.trim_messages(messages, max_messages=8)
+    assert [m["content"] for m in trimmed] == [f"msg {i}" for i in range(17, 25)]
 
 
-@pytest.mark.asyncio
-async def test_memory_service_retrieve_memories_for_query():
-    mock_p_repo = MagicMock()
-    mock_m_repo = MagicMock()
-    mock_e_repo = MagicMock()
-
-    # Mock profile
-    mock_p_obj = MagicMock()
-    mock_p_obj.preferred_name = "Alice"
-    mock_p_obj.academic_discipline = "Endodontics"
-    mock_p_obj.current_level = "Postgraduate"
-    mock_p_obj.explanation_style = "case_based"
-    mock_p_obj.learning_goals = ["Board Certification"]
-    mock_p_repo.get_by_user_id = AsyncMock(return_value=mock_p_obj)
-
-    # Mock semantic memory
-    mock_mem = MagicMock()
-    mock_mem.id = "mem-1"
-    mock_mem.topic = "Study Preferences"
-    mock_mem.content = "Prefers clinical case analogies"
-    mock_mem.memory_type = "preference"
-    mock_mem.importance = 2
-    mock_m_repo.search_memories = AsyncMock(return_value=[mock_mem])
-
-    # Mock episodic memory
-    mock_ep = MagicMock()
-    mock_ep.id = "ep-1"
-    mock_ep.event_type = "quiz_completed"
-    mock_ep.topic = "Pulpitis"
-    mock_ep.summary = "Scored 4/5 on pulpitis diagnosis quiz"
-    mock_ep.importance = 2
-    mock_e_repo.search_episodes = AsyncMock(return_value=[mock_ep])
-
-    svc = MemoryService(
-        profile_repo=mock_p_repo,
-        memory_repo=mock_m_repo,
-        episodic_repo=mock_e_repo,
-    )
-
-    bundle = await svc.retrieve_memories_for_query(user_id="user-1", query="pulpitis")
+async def test_retrieval_uses_the_vector_retriever_and_profile_in_one_session():
+    session = _session()
+    profile = MagicMock(preferred_name="Alice", academic_discipline="Endodontics", current_level="PG",
+                        explanation_style="case_based", learning_goals=["Boards"])
+    ctx = MemoryContext(semantic_memories=[{"id": "m1", "content": "Prefers case analogies"}],
+                        episodic_memories=[{"id": "e1", "event_type": "quiz_completed", "summary": "4/5"}])
+    with patch("app.memory.service.ProfileRepository") as repo_cls, \
+         patch("app.memory.retrieval.NormalizedMemoryRetriever.retrieve", AsyncMock(return_value=ctx)) as retrieve:
+        repo_cls.return_value.get_by_user_id = AsyncMock(return_value=profile)
+        bundle = await MemoryService(router=MagicMock(), session_factory=lambda: session,
+                                     embedder=MagicMock()).retrieve_memories_for_query("user-1", "pulpitis")
     assert bundle["profile"]["preferred_name"] == "Alice"
-    assert len(bundle["semantic_memories"]) == 1
-    assert bundle["semantic_memories"][0]["content"] == "Prefers clinical case analogies"
-    assert len(bundle["episodic_memories"]) == 1
-    assert "Scored 4/5" in bundle["episodic_memories"][0]["summary"]
+    assert bundle["semantic_memories"][0]["content"] == "Prefers case analogies"
+    assert bundle["episodic_memories"][0]["event_type"] == "quiz_completed"
+    retrieve.assert_awaited_once_with(user_id="user-1", query="pulpitis")
+    session.commit.assert_awaited_once()  # recall counts are saved
+    session.close.assert_awaited_once()
 
 
-@pytest.mark.asyncio
-async def test_memory_service_extract_and_update_with_anti_hallucination(mock_router):
-    mock_m_repo = MagicMock()
-    mock_e_repo = MagicMock()
-
-    mock_m_repo.add_memory = AsyncMock(
-        return_value=MagicMock(id="mem-new", topic="Endodontics", content="Goal is to pass BDS Part 2", memory_type="study_goal")
-    )
-    mock_e_repo.add_episode = AsyncMock(
-        return_value=MagicMock(id="ep-new", topic="Endodontics", summary="Completed 5 MCQs", event_type="revision_milestone")
-    )
-
-    mock_router.execute_with_fallback = AsyncMock(
-        return_value=LLMResponse(
-            content="""{
-                "semantic_memories": [
-                    {
-                        "memory_type": "study_goal",
-                        "topic": "Endodontics",
-                        "content": "Goal is to pass BDS Part 2",
-                        "importance": 2
-                    }
-                ],
-                "episodic_memories": []
-            }""",
-            provider=ProviderName.GROQ,
-            model="llama-3.1-8b-instant",
-        )
-    )
-
-    svc = MemoryService(
-        router=mock_router,
-        memory_repo=mock_m_repo,
-        episodic_repo=mock_e_repo,
-    )
-
-    # Student explicitly states goal
-    res = await svc.extract_and_update_memories(
-        user_id="user-1",
-        query="Please remember this: my goal is to pass BDS Part 2 in Endodontics.",
-        final_answer="Noted your goal!",
-    )
-    assert len(res["semantic"]) == 1
-    assert res["semantic"][0]["content"] == "Goal is to pass BDS Part 2"
-    mock_m_repo.add_memory.assert_called_once()
+async def test_retrieval_failure_degrades_to_no_memory():
+    session = _session()
+    with patch("app.memory.service.ProfileRepository") as repo_cls:
+        repo_cls.return_value.get_by_user_id = AsyncMock(side_effect=RuntimeError("db down"))
+        bundle = await MemoryService(router=MagicMock(), session_factory=lambda: session,
+                                     embedder=MagicMock()).retrieve_memories_for_query("user-1", "q")
+    assert bundle["semantic_memories"] == [] and bundle["profile"] is None
+    session.close.assert_awaited_once()
 
 
-@pytest.mark.asyncio
-async def test_memory_service_ignores_routine_factual_questions(mock_router):
-    mock_m_repo = MagicMock()
-    mock_m_repo.add_memory = AsyncMock()
-
-    svc = MemoryService(
-        router=mock_router,
-        memory_repo=mock_m_repo,
-    )
-
-    # Simple factual question without explicit memory trigger
-    res = await svc.extract_and_update_memories(
-        user_id="user-1",
-        query="What are the histologic zones of the dental pulp?",
-        final_answer="The zones include odontoblastic layer, cell-free zone of Weil, cell-rich zone...",
-    )
-    # Should not trigger extraction or persistence
-    assert len(res["semantic"]) == 0
-    mock_m_repo.add_memory.assert_not_called()
+async def test_a_stated_goal_becomes_a_candidate_semantic_memory():
+    session = _session()
+    router = _router('{"store": true, "memory_type": "goal", "summary": "Preparing for the endodontics boards in June."}')
+    embedder = MagicMock(aembed_query=AsyncMock(return_value=[0.1] * 4), model_id="test")
+    out = await MemoryService(router=router, session_factory=lambda: session, embedder=embedder).extract_and_update_memories(
+        user_id="u1", query="I have my endo boards in June", final_answer="ok", session_id="c1")
+    added = [type(c.args[0]).__name__ for c in session.add.call_args_list]
+    assert added.count("EpisodicEvent") == 1 and added.count("SemanticMemory") == 1
+    mem = next(c.args[0] for c in session.add.call_args_list if type(c.args[0]).__name__ == "SemanticMemory")
+    assert mem.memory_type == "goal" and mem.confidence == 0.6
+    assert len(out["semantic"]) == 1 and len(out["episodic"]) == 1
 
 
-@pytest.mark.asyncio
-async def test_memory_service_tenant_isolation_delete():
-    mock_m_repo = MagicMock()
-    mock_m_repo.delete_memory = AsyncMock(return_value=True)
+async def test_routine_questions_record_the_turn_but_no_semantic_memory():
+    session = _session()
+    router = _router("{}")
+    embedder = MagicMock(aembed_query=AsyncMock(return_value=[0.1] * 4), model_id="test")
+    out = await MemoryService(router=router, session_factory=lambda: session, embedder=embedder).extract_and_update_memories(
+        user_id="u1", query="What is the smear layer?", final_answer="Debris.", study_artifacts=[{"q": 1}])
+    router.execute_with_fallback.assert_not_awaited()
+    ev = session.add.call_args_list[0].args[0]
+    assert ev.event_type == "study_session" and ev.payload["artifact_count"] == 1  # not "quiz_completed"
+    assert out["semantic"] == []
 
-    svc = MemoryService(memory_repo=mock_m_repo)
-    success = await svc.delete_memory(memory_id="mem-1", user_id="user-1", memory_type="semantic")
-    assert success is True
-    mock_m_repo.delete_memory.assert_called_once_with("mem-1", "user-1")
+
+async def test_without_a_session_factory_nothing_is_read_or_written():
+    svc = MemoryService(router=_router("{}"))
+    assert (await svc.retrieve_memories_for_query("u1", "q"))["semantic_memories"] == []
+    assert await svc.extract_and_update_memories("u1", "I like bullets", "ok") == {"semantic": [], "episodic": []}
+
+
+@pytest.mark.parametrize("tier", ["semantic", "episodic", "procedural", "archived_semantic", "archived_procedural"])
+async def test_deletes_are_scoped_to_the_owner(tier):
+    from app.memory import admin
+
+    session = AsyncMock()
+    session.execute = AsyncMock(return_value=MagicMock(rowcount=0))
+    assert await admin.delete_one(session, "user-B", tier, "id-of-user-A") is False
+    sql = str(session.execute.await_args.args[0])
+    assert ".user_id = " in sql and ".id = " in sql

@@ -6,7 +6,7 @@ import time
 import uuid
 from datetime import datetime, timedelta, timezone
 from typing import Dict, List, Optional, Tuple
-from sqlalchemy import and_, delete, select
+from sqlalchemy import and_, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.prompts.fencing import fence, with_trust_policy
@@ -779,20 +779,65 @@ async def run_flashcard_review_consolidation(
 
 
 async def gdpr_hard_delete_user_memories(session: AsyncSession, user_id: str) -> Dict[str, int]:
-    """
-    Explicit GDPR hard-delete path: permanently deletes all active and archived
-    semantic, episodic, procedural, and consolidation records for `user_id`.
-    """
-    counts: Dict[str, int] = {}
-    for label, model in [
-        ("semantic_memories", SemanticMemory),
-        ("archived_semantic_memories", ArchivedSemanticMemory),
-        ("episodic_events", EpisodicEvent),
-        ("procedural_memories", ProceduralMemory),
-        ("archived_procedural_memories", ArchivedProceduralMemory),
-        ("consolidation_jobs", ConsolidationJob),
-    ]:
-        res = await session.execute(delete(model).where(model.user_id == user_id))
-        counts[label] = int(res.rowcount or 0)
-    await session.commit()
-    return counts
+    """Kept for callers of the old name: see app.memory.admin.delete_all_user_memory."""
+    from app.memory.admin import delete_all_user_memory
+
+    return await delete_all_user_memory(session, user_id)
+
+
+@traceable(name="consolidation:embed_missing", run_type="chain")
+async def run_embed_missing(
+    session: AsyncSession,
+    user_id: Optional[str] = None,
+    embedder: Optional[BgeM3Embedder] = None,
+    batch_size: int = 200,
+) -> ConsolidationJob:
+    """Embed semantic memories that have no vector, or one from another embedding model
+    (backfilled legacy rows, or after EMBED_MODEL changed). Without a current vector a memory
+    is invisible to retrieval. Idempotent: embedded rows no longer match."""
+    t0 = time.perf_counter()
+    job = await _start_job(session, "embed_missing", user_id)
+    emb = embedder or get_embedder()
+    try:
+        stmt = (
+            select(SemanticMemory, SemanticMemoryEmbedding)
+            .outerjoin(SemanticMemoryEmbedding, SemanticMemoryEmbedding.memory_id == SemanticMemory.id)
+            .where(or_(SemanticMemoryEmbedding.memory_id.is_(None), SemanticMemoryEmbedding.embedding_model != emb.model_id))
+            .limit(batch_size)
+        )
+        if user_id:
+            stmt = stmt.where(SemanticMemory.user_id == user_id)
+        rows = list((await session.execute(stmt)).all())
+        if rows:
+            vectors = await emb.aembed_texts([m.content_summary for m, _ in rows])
+            for (mem, rec), vec in zip(rows, vectors):
+                if rec is None:
+                    session.add(SemanticMemoryEmbedding(memory_id=mem.id, embedding=vec, embedding_model=emb.model_id))
+                else:
+                    rec.embedding, rec.embedding_model = vec, emb.model_id
+        await _finish_job(session, job, "done", len(rows), len(rows))
+        MEMORY_METRICS.record_job("embed_missing", time.perf_counter() - t0, 0, len(rows))
+        return job
+    except Exception as exc:
+        logger.error(f"embed_missing failed: {exc}", exc_info=True)
+        await _finish_job(session, job, "failed", 0, 0, error=str(exc))
+        raise
+
+
+@traceable(name="consolidation:retention", run_type="chain")
+async def run_retention(session: AsyncSession, user_id: Optional[str] = None,
+                        now: Optional[datetime] = None) -> ConsolidationJob:
+    """Delete raw episodic events and archived memories past their retention period."""
+    from app.memory.admin import apply_retention
+
+    t0 = time.perf_counter()
+    job = await _start_job(session, "retention", user_id)
+    try:
+        counts = await apply_retention(session, now=now, user_id=user_id)
+        await _finish_job(session, job, "done", 0, sum(counts.values()))
+        MEMORY_METRICS.record_job("retention", time.perf_counter() - t0, 0, sum(counts.values()))
+        return job
+    except Exception as exc:
+        logger.error(f"retention failed: {exc}", exc_info=True)
+        await _finish_job(session, job, "failed", 0, 0, error=str(exc))
+        raise

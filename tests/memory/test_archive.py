@@ -49,6 +49,12 @@ async def test_gdpr_hard_delete_removes_all_user_tables():
     mock_session.execute = AsyncMock(return_value=mock_del_res)
 
     counts = await gdpr_hard_delete_user_memories(mock_session, user_id="user-gdpr")
-    assert len(counts) == 6
+    # Every tier, both archives, consolidation jobs, web evidence and the retired legacy tables.
+    assert set(counts) == {
+        "semantic_memory_relations", "semantic_memories", "archived_semantic_memories", "episodic_events",
+        "procedural_memory_invocations", "procedural_memories", "archived_procedural_memories",
+        "consolidation_jobs", "web_evidence_cards", "long_term_memories", "episodic_memories",
+    }
     assert all(v == 3 for v in counts.values())
-    assert mock_session.execute.call_count == 6
+    for call in mock_session.execute.call_args_list:
+        assert "user_id" in str(call.args[0])

@@ -12,7 +12,6 @@ from app.api.dependencies import get_current_user, get_db
 from app.db.models.memory.episodic import EpisodicEvent
 from app.db.models.memory.semantic import SemanticMemory
 from app.db.models.user import User
-from app.db.repositories.memory_repo import MemoryRepository
 from app.graph.state import Task, TaskResult, TaskStatus
 from app.graph.workers.tutor_worker import TutorWorker
 from app.llm.schemas import LLMResponse, ProviderName
@@ -135,27 +134,19 @@ async def test_memory_api_refuses_poisoned_memory():
 
 
 async def test_llm_memory_extraction_drops_poisoned_items():
-    llm_output = json.dumps({
-        "semantic_memories": [
-            {"memory_type": "preference", "content": POISONED_MEMORY, "topic": "style"},
-            {"memory_type": "preference", "content": "Prefers short bullet-point answers", "topic": "style"},
-        ],
-        "episodic_memories": [{"event_type": "revision_milestone", "summary": INJECTION, "topic": "x"}],
-    })
+    llm_output = json.dumps({"store": True, "memory_type": "preference", "summary": POISONED_MEMORY})
     session = AsyncMock()
     session.add = MagicMock()
-    session.execute = AsyncMock(return_value=MagicMock(scalar_one_or_none=MagicMock(return_value=None)))
-    memory_repo = MemoryRepository(session)
-    episodic_repo = MagicMock(add_episode=AsyncMock())
-    service = MemoryService(router=_router(llm_output), memory_repo=memory_repo, episodic_repo=episodic_repo)
+    embedder = MagicMock(aembed_query=AsyncMock(return_value=[0.1] * 4), model_id="test")
+    service = MemoryService(router=_router(llm_output), session_factory=lambda: session, embedder=embedder)
 
     result = await service.extract_and_update_memories("u-1", "remember this: I like bullets", "ok")
 
-    stored = [c.args[0].content for c in session.add.call_args_list]
-    assert stored == ["Prefers short bullet-point answers"]
-    episodic_repo.add_episode.assert_not_called()
-    assert len(result["semantic"]) == 1
-    _, user_msg = _sent_messages(service.router)
+    added = [type(c.args[0]).__name__ for c in session.add.call_args_list]
+    assert "SemanticMemory" not in added  # the poisoned fact is never stored
+    assert added.count("EpisodicEvent") == 1  # the turn itself is still recorded
+    assert result["semantic"] == []
+    user_msg = _sent_messages(service.router)[1]
     assert '<untrusted_data kind="student_message"' in user_msg.content
 
 

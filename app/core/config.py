@@ -240,7 +240,11 @@ class Settings(BaseSettings):
     PROCEDURAL_BACKTEST_PASS: int = 3
     MEMORY_RETRIEVAL_TOPK: int = 5
     CELERY_BEAT_SCHEDULE_PATH: str = "app/memory/consolidation/beat_schedule.py"
-    MEMORY_DUAL_WRITE: bool = True
+    # Cosine similarity a memory needs to be used for a query (and counted as recalled).
+    MEMORY_MIN_SIMILARITY: float = 0.3
+    # Retention: raw episodic events and archived (forgotten) memories are deleted after this.
+    EPISODIC_EVENT_RETENTION_DAYS: int = 365
+    MEMORY_ARCHIVE_RETENTION_DAYS: int = 730
 
     # Web Worker Settings
     WEB_WORKER_ENABLED: bool = True

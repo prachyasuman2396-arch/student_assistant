@@ -184,15 +184,12 @@ async def soft_delete_semantic_memory(
     current_user: User = Depends(get_current_user),
     session: AsyncSession = Depends(get_db),
 ):
-    stmt = select(SemanticMemory).where(
-        and_(SemanticMemory.id == memory_id, SemanticMemory.user_id == current_user.id)
-    )
-    mem = (await session.execute(stmt)).scalar_one_or_none()
-    if not mem:
-        raise HTTPException(status_code=404, detail="Semantic memory not found or access denied.")
-    mem.is_active = False
-    await session.commit()
-    return {"status": "soft_deleted", "id": memory_id}
+    """Deprecated alias of DELETE /api/v1/memories/semantic/{id}: deletes permanently."""
+    from app.memory import admin
+
+    if not await admin.delete_one(session, current_user.id, "semantic", memory_id):
+        raise HTTPException(status_code=404, detail="Memory not found or access denied.")
+    return {"status": "deleted", "id": memory_id}
 
 
 @router.delete("/procedural/{memory_id}")
@@ -201,12 +198,9 @@ async def soft_delete_procedural_memory(
     current_user: User = Depends(get_current_user),
     session: AsyncSession = Depends(get_db),
 ):
-    stmt = select(ProceduralMemory).where(
-        and_(ProceduralMemory.id == memory_id, ProceduralMemory.user_id == current_user.id)
-    )
-    mem = (await session.execute(stmt)).scalar_one_or_none()
-    if not mem:
-        raise HTTPException(status_code=404, detail="Procedural memory not found or access denied.")
-    mem.is_active = False
-    await session.commit()
-    return {"status": "soft_deleted", "id": memory_id}
+    """Deprecated alias of DELETE /api/v1/memories/procedural/{id}: deletes permanently."""
+    from app.memory import admin
+
+    if not await admin.delete_one(session, current_user.id, "procedural", memory_id):
+        raise HTTPException(status_code=404, detail="Memory not found or access denied.")
+    return {"status": "deleted", "id": memory_id}
