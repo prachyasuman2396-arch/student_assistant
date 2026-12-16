@@ -28,6 +28,11 @@ def pytest_addoption(parser):
 def counter_store(request, monkeypatch):
     """Fresh in-memory rate-limit/budget store per unit test (real Redis in integration)."""
     if "integration" in request.keywords:
+        # Real Redis, but a fresh client per test: pytest-asyncio gives each test its own event
+        # loop, and a client cached from an earlier test holds connections of a closed loop.
+        from app.core import rate_limit
+
+        monkeypatch.setattr(rate_limit, "_store", None)
         yield None
         return
     from app.core import rate_limit

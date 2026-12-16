@@ -13,6 +13,12 @@ from app.db.models.document import Document
 from app.db.models.user import User
 from app.documents.ingestion_service import IngestionService
 
+def _client_ip():
+    """A fresh address per test client: the per-IP rate limits live in the shared real Redis,
+    so every integration test calling from 127.0.0.1 would share (and exhaust) one budget."""
+    return f"10.{uuid.uuid4().int % 250}.{uuid.uuid4().int % 250}.{uuid.uuid4().int % 250 + 1}"
+
+
 pytestmark = pytest.mark.integration
 
 
@@ -94,7 +100,7 @@ async def test_failed_document_can_be_retried_by_reupload_and_by_endpoint(world)
                                                              is_active=True, token_version=0)
     app.dependency_overrides[get_db] = db
     try:
-        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as c:
+        async with AsyncClient(transport=ASGITransport(app=app, client=(_client_ip(), 4000)), base_url="http://test") as c:
             up = (await c.post("/api/v1/documents/upload",
                                files={"file": ("t.pdf", io.BytesIO(data), "application/pdf")})).json()
             async with maker() as s:  # ingestion failed for good
@@ -229,7 +235,7 @@ async def test_deleting_a_document_removes_its_file_and_vectors(world):
                                                              is_active=True, token_version=0)
     app.dependency_overrides[get_db] = db
     try:
-        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as c:
+        async with AsyncClient(transport=ASGITransport(app=app, client=(_client_ip(), 4000)), base_url="http://test") as c:
             assert (await c.delete(f"/api/v1/documents/{doc_id}")).status_code == 204
     finally:
         app.dependency_overrides.clear()

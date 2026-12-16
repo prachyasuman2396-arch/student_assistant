@@ -32,6 +32,12 @@ from app.memory.service import MemoryService
 from app.workers.celery_app import celery_app
 from tests.integration.test_retrieval_quality import _models_cached
 
+def _client_ip():
+    """A fresh address per test client: the per-IP rate limits live in the shared real Redis,
+    so every integration test calling from 127.0.0.1 would share (and exhaust) one budget."""
+    return f"10.{uuid.uuid4().int % 250}.{uuid.uuid4().int % 250}.{uuid.uuid4().int % 250 + 1}"
+
+
 pytestmark = [pytest.mark.integration,
               pytest.mark.skipif(not _models_cached(), reason="model weights not cached: run `make models`")]
 
@@ -163,8 +169,10 @@ async def test_answering_a_quiz_and_reviewing_cards_are_remembered(world, embedd
                                                              is_active=True, token_version=0)
     app.dependency_overrides[get_db] = db
     try:
-        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as c:
-            started = (await c.post(f"/api/v1/study/quizzes/{quiz['quiz_set_id']}/attempts")).json()
+        async with AsyncClient(transport=ASGITransport(app=app, client=(_client_ip(), 4000)), base_url="http://test") as c:
+            start = await c.post(f"/api/v1/study/quizzes/{quiz['quiz_set_id']}/attempts")
+            assert start.status_code == 200, start.text
+            started = start.json()
             assert all("correct" not in json.dumps(q).lower() for q in started["questions"])
             q1, q2 = quiz["question_ids"]
             graded = (await c.post(f"/api/v1/study/attempts/{started['attempt_id']}/submit", json={"answers": [
@@ -216,7 +224,7 @@ async def test_delete_my_data_removes_every_tier(world, embedder):
                                                              is_active=True, token_version=0)
     app.dependency_overrides[get_db] = db
     try:
-        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as c:
+        async with AsyncClient(transport=ASGITransport(app=app, client=(_client_ip(), 4000)), base_url="http://test") as c:
             res = await c.delete("/api/v1/memories", params={"confirm": "delete-all-my-memories"})
     finally:
         app.dependency_overrides.clear()
