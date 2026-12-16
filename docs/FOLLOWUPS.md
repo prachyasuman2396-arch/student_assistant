@@ -126,7 +126,8 @@ Each entry names where it was found and which phase should own it.
 - **The frontend has no "Remember this" button and no quiz-answering or flashcard-review UI.**
   The API exists (`POST /memories`, `/study/quizzes/.../attempts`, `/study/attempts/.../submit`,
   `/study/flashcards/.../reviews`); the chat UI still shows generated items as text.
-  Owner: **Phase 6** (frontend), which also needs a Node toolchain to build and type-check.
+  Owner: **frontend work** (not in the hardening plan's phases; Phase 6 is ingestion), which also
+  needs a Node toolchain to build and type-check.
 - **The memory classifier is an LLM call per first-person message** (small model, background).
   If cost matters, replace it with a local classifier trained on logged decisions. Owner: Phase 8.
 - **Calibration is small**: the memory reranker threshold was set from 12 hand-written pairs.
@@ -137,4 +138,18 @@ Each entry names where it was found and which phase should own it.
   documents, quiz history, uploads on disk) is not implemented. Owner: **Phase 9** (privacy).
 - **Spaced repetition is a simple multiplier rule**, not FSRS; `retrievability` is not modelled.
   Owner: product decision.
+
+## Found in Phase 6
+
+- **Parent ids of split tables are not deterministic** (`parent_chunk_id` comes from the
+  extractor's random id of the unsplit table, which is never stored). Chunk ids themselves are
+  deterministic. Fix together with parent-context expansion. Owner: **Phase 4 follow-up**.
+- **Quotas count stored PDFs only**, not vector or chunk storage, and are per user (no
+  institution/tenant quota). Owner: product decision.
+- **Malware scanning of uploads** (e.g. ClamAV) before parsing is not done; PyMuPDF parses
+  untrusted PDFs in the worker. Consider sandboxing the extractor. Owner: **Phase 9** (security).
+- **The DLQ is a queue plus a status update**; there is no operator view or replay tool for
+  dead-lettered documents beyond the student's retry button. Owner: **Phase 9** (operations).
+- **Orphaned upload files** from crashes between the file move and the database insert are not
+  swept. Add a periodic sweep of files with no document row. Owner: **Phase 9**.
 

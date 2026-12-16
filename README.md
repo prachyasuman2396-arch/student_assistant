@@ -110,7 +110,7 @@ Query ─► bge-m3 ─┬─► Dense Top-50 (pgvector <=>)
 ### Makefile Targets & Evaluation
 - `make up`: Start Postgres+pgvector, Redis, Celery worker, and FastAPI (`docker compose up --build -d`).
 - `make dev-services`: Start only Postgres and Redis, published on 127.0.0.1, for local development and integration tests.
-- `make migrate`: Run `alembic upgrade head`.
+- `make migrate`: Run `alembic upgrade head` (in compose this is the one-shot `migrate` service, which runs before the API and workers start).
 - `make models`: Download the embedding and reranker weights (~4.3 GB) into the Hugging Face cache. The API loads them once at startup (in production a missing model stops startup); integration retrieval tests need them.
 - `make test`: Run unit tests offline (`pytest -v -m "not integration"`; sockets are blocked).
 - `make test-integration`: Run integration tests against real Postgres+pgvector and Redis (`pytest -m integration --integration`), including the retrieval quality/load benchmark (recall@5, p95 latency, memory; results in `evaluation/results/retrieval_benchmark.json`).
@@ -300,9 +300,10 @@ CI (`.github/workflows/ci.yml`) runs lint and type checks, the unit tests with a
 | `GET` | `/api/v1/conversations` | List conversation threads for current student |
 | `GET` | `/api/v1/conversations/{id}/messages` | Retrieve message history of a conversation |
 | `POST` | `/api/v1/chat` | Send student query (supports text, PDF grounding, and SSE streaming). Every turn runs memory → planner → validator → orchestrator → aggregator; see "Chat streaming events" |
-| `POST` | `/api/v1/documents/upload` | Upload dental textbook / PDF for parsing and embedding |
+| `POST` | `/api/v1/documents/upload` | Upload a PDF (streamed, validated, per-user quota); re-uploading a failed one retries it |
+| `POST` | `/api/v1/documents/{id}/retry` | Retry ingestion of a failed or stuck document |
 | `GET` | `/api/v1/documents` | List uploaded textbooks and processing status |
-| `DELETE` | `/api/v1/documents/{id}` | Delete document and remove chunk vectors |
+| `DELETE` | `/api/v1/documents/{id}` | Delete document, its chunk vectors and the stored file |
 | `POST` | `/api/v1/study/quiz` | Generate dental examination MCQs with rationales |
 | `POST` | `/api/v1/study/flashcards` | Generate active-recall flashcards on a dental topic |
 | `GET` | `/api/v1/study/cards` | Retrieve saved flashcards and quiz questions |

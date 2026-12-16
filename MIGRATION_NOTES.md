@@ -1,5 +1,38 @@
 # Migration Notes
 
+## Ingestion and workers (Phase 6)
+
+Apply migration `012_document_ingestion_attempts`.
+
+### Deployment
+- **Migrations are a compose service now**: `migrate` runs `alembic upgrade head` once; the API,
+  workers and beat start only after it completes successfully. The API no longer runs
+  `CREATE EXTENSION` at startup. Outside compose, run `alembic upgrade head` as a release step.
+- Celery workers keep one event loop and one database engine per process
+  (`WORKER_DB_POOL_SIZE`, default 2 connections per process).
+- Beat now also sends `reconcile_stuck_documents` (every 10 minutes) to the ingestion queue.
+
+### API
+- New: `POST /api/v1/documents/{id}/retry` (failed documents, or queued/processing for longer
+  than `DOC_STUCK_TTL_MINUTES`; 409 otherwise).
+- Re-uploading a file whose document failed re-queues that document (same id) instead of
+  returning the failed record. Previously the dedup ignored failed documents and created a
+  duplicate.
+- Uploads beyond `USER_STORAGE_QUOTA_MB` (500) or `USER_MAX_DOCUMENTS` (200) are refused with
+  403. An empty upload is a 400.
+- Between ingestion retries a document shows `queued`; only the final failure shows `failed`
+  (`last_error.dead_lettered` is true when retries ran out).
+
+### Behavior
+- Ingestion is idempotent: chunk ids are deterministic and a re-run replaces the document's
+  chunks in one transaction (no duplicates).
+- Uploads are streamed to disk (never fully in memory) and validated before queueing.
+- Deleting a document removes its rows first, then the stored file.
+
+### Settings
+`WORKER_DB_POOL_SIZE` (2), `DOC_STUCK_TTL_MINUTES` (30), `DOC_MAX_RECOVERY_ATTEMPTS` (3),
+`INGESTION_MAX_RETRIES` (3), `USER_STORAGE_QUOTA_MB` (500), `USER_MAX_DOCUMENTS` (200).
+
 ## Memory (Phase 5): one memory model
 
 Apply migration `011_retire_legacy_memory`. Then run `embed_missing` once (beat also runs it
