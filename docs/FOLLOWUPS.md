@@ -194,4 +194,15 @@ Each entry names where it was found and which phase should own it.
   timeout or hedged requests for interactive chat. Owner: **deployment sizing / provider choice**.
 - **Two unit tests flaked once under load** (not reproduced in five reruns); the timing-bounded
   concurrency tests assert elapsed-time limits. Make them assert ordering instead. Owner: **Phase 9**.
+- **The nightly full eval does not fit Groq's free tier.** `openai/gpt-oss-120b` is capped at 100
+  requests/day per organization; one full run needs about that many, so on 2026-12-16 a full run
+  scored 1 of 17 cases and errored 16 (now reported and gated as `cases.errored`, not a crash).
+  Options: Groq Dev tier, run the judge on another model/provider, or run the full set weekly.
+  Also, the Groq client retries a daily-limit 429 three times; it should give up immediately.
+  Owner: **whoever owns the provider account**. Nightly thresholds stay uncalibrated until then.
+- **Frontend checks need a Node toolchain** (not installed on the development machine): the
+  Phase 8b frontend fix ('ready' documents) and its Vitest test were not run. CI should run
+  `npm ci && npm test && npm run lint && npx tsc --noEmit` in `frontend/`. Owner: **frontend**.
+- **Answering quizzes, reviewing flashcards and "remember this" still have no UI**, though the
+  new frontend exists; the API endpoints are listed in MIGRATION_NOTES (Phase 5). Owner: **frontend**.
 

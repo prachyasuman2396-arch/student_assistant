@@ -3,6 +3,8 @@ import sys
 
 # Unit tests must never download models or call hub APIs. Set before any app import
 # so huggingface_hub / transformers read the values at import time.
+# Tests never read the developer's .env (it can enable guest chat, point at real Redis, hold keys).
+os.environ["APP_ENV_FILE"] = ""
 os.environ["HF_HUB_OFFLINE"] = "1"
 os.environ["TRANSFORMERS_OFFLINE"] = "1"
 os.environ.setdefault("LANGSMITH_TRACING", "false")

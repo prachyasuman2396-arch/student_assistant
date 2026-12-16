@@ -1,3 +1,4 @@
+import os
 from typing import List, Literal, Optional, Union
 from urllib.parse import urlsplit
 
@@ -19,7 +20,9 @@ MIN_JWT_SECRET_BYTES = 32
 
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(
-        env_file=".env",
+        # APP_ENV_FILE="" disables the .env file (the test suite does this, so a developer's
+        # local .env can never change what the tests see).
+        env_file=os.getenv("APP_ENV_FILE", ".env") or None,
         env_file_encoding="utf-8",
         case_sensitive=False,
         extra="ignore",
