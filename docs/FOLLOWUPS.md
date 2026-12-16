@@ -75,3 +75,24 @@ Each entry names where it was found and which phase should own it.
 - **Frontend shows status events by `message` only**; it could render per-task progress from
   `task_id`/`worker`. Owner: **Phase 6**.
 
+## Found in Phase 3
+
+- **Parent/child context expansion was lost** with the legacy `HybridRetriever` (it fetched the
+  parent chunk of a matched table/sub-chunk). `HybridRAGRetriever` never did this. Port it if
+  split tables lose context. Owner: **Phase 4** (ingestion/retrieval quality).
+- **Stored BGE-M3 lexical weights (`sparse_values`) are unused at query time.** Either use them
+  for rescoring or stop computing and storing them. Owner: **Phase 4**.
+- **`procedural_memory_embeddings` and `episodic_event_embeddings` have no `embedding_model`
+  column**, so memory search can only enforce model identity for semantic memories. Add the
+  column (migration) and filter. Owner: **Phase 5** (memory).
+- **The recall benchmark is small** (23 labeled queries, 26 passages, 6 unanswerable). It proves the
+  pipeline works and calibrates the gate; it is not a quality evaluation. Grow it with real
+  textbook excerpts and student questions. Owner: **Phase 8** (evaluation).
+- **FlagEmbedding prints tqdm progress bars** on every encode call into the logs. Disable them.
+  Owner: **Phase 9** (observability).
+- **Celery workers load the models lazily** on the first ingestion task (no warm-up hook) and the
+  container image does not contain the weights. Add a `worker_process_init` warm-up and bake the
+  cache into the image. Owner: **Phase 7** (Docker / packaging).
+- **Documents embedded by the old silent hash fallback** are indistinguishable from real ones.
+  A one-off script could re-embed a sample and compare. Owner: **Phase 4**.
+

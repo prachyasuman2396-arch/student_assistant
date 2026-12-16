@@ -1,5 +1,48 @@
 # Migration Notes
 
+## Retrieval and models (Phase 3): breaking and behavior changes
+
+Apply migration `010_single_embedding_config` (`alembic upgrade head`). It drops the unused
+384-dim columns `document_chunks.embedding` and `episodic_memories.embedding`, adds
+`document_chunks.embedding_model` / `embedding_dim` and `documents.embedding_dimension`, and
+backfills existing chunks from `documents.embedding_model`.
+
+**Re-ingest documents uploaded while the models were not installed.** The old embedder
+silently fell back to hash vectors but still recorded `BAAI/bge-m3`, so such documents have
+meaningless vectors that the backfill cannot detect. They retrieve poorly (not wrongly).
+
+### Deployment
+- Run `make models` (or bake the Hugging Face cache into the image) before starting the API and
+  the Celery worker: about 4.3 GB of weights. Startup loads both models (~15 s on a laptop CPU);
+  in production a missing or broken model stops startup.
+- Use `GET /ready` as the readiness probe (503 until models and the agent graph are loaded).
+  `/health` no longer has an `embedding` key; see `models`.
+
+### Configuration
+- Removed: `EMBEDDING_PROVIDER`, `EMBEDDING_MODEL_NAME`, `EMBEDDING_DIMENSION` (fastembed path).
+- New: `EMBED_BACKEND` (`model`|`hash`), `RERANK_BACKEND` (`model`|`lexical`) — the test
+  backends are refused in production; `RERANK_MIN_SCORE` (0.01); `MODEL_MAX_THREADS` (2).
+- `EMBED_USE_ONNX` now defaults to `false` (the ONNX weights are not downloaded).
+
+### Behavior
+- Retrieval returns **no evidence** when no passage clears the reranker threshold (previously the
+  top candidate was always returned). Answers then carry the "not source-backed" note.
+- Retrieval **errors now fail the RAG task** (the student sees "couldn't finish searching your
+  documents") instead of silently returning no passages.
+- Retrieval raises `EmbeddingModelMismatchError` if the user's chunks were embedded with another
+  model; re-embed after changing `EMBED_MODEL`.
+- Full-text search matches any keyword (OR), so it now returns candidates for natural questions.
+- The MCP `search_documents` tool now actually searches (it read the never-populated legacy column).
+
+### Code
+- Removed: `app/rag/embeddings.py`, `app/rag/hybrid.py` (`HybridRetriever`),
+  `PgVectorRetriever`, `app/documents/service.py`, `compute_sparse_dot_product`.
+- Use `app.rag.models.get_embedder()` / `get_reranker()`; never construct models per request.
+- `HybridRAGRetriever(session=...)` or `HybridRAGRetriever(session_factory=...)` (exactly one).
+- `BgeM3Embedder.encode_query` is synchronous; from async code use `aembed_query`.
+  `WebCorroborator.corroborate` is now `async`.
+- `EpisodicRepository.add_episode` no longer takes `embedding`.
+
 ## Agent graph (Phase 2): breaking and behavior changes
 
 No database migration. On first start the app creates LangGraph's checkpoint tables

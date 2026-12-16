@@ -1,4 +1,4 @@
-.PHONY: up down dev-services migrate test test-integration lint lock eval ingest
+.PHONY: up down dev-services migrate models test test-integration lint lock eval ingest
 
 up:
 	docker compose up --build -d
@@ -11,6 +11,11 @@ dev-services:
 
 migrate:
 	alembic upgrade head
+
+# Download the embedding and reranker weights (~4.3 GB) into the Hugging Face cache.
+# The API loads them at startup; integration retrieval tests need them.
+models:
+	.venv/bin/python -c "from huggingface_hub import snapshot_download as d; from app.core.config import settings as s; [d(m, ignore_patterns=['onnx/*', 'imgs/*', '*.onnx', '*.onnx_data']) for m in (s.EMBED_MODEL, s.RERANK_MODEL)]"
 
 test:
 	.venv/bin/pytest -v -m "not integration"

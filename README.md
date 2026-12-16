@@ -111,8 +111,9 @@ Query ─► bge-m3 ─┬─► Dense Top-50 (pgvector <=>)
 - `make up`: Start Postgres+pgvector, Redis, Celery worker, and FastAPI (`docker compose up --build -d`).
 - `make dev-services`: Start only Postgres and Redis, published on 127.0.0.1, for local development and integration tests.
 - `make migrate`: Run `alembic upgrade head`.
+- `make models`: Download the embedding and reranker weights (~4.3 GB) into the Hugging Face cache. The API loads them once at startup (in production a missing model stops startup); integration retrieval tests need them.
 - `make test`: Run unit tests offline (`pytest -v -m "not integration"`; sockets are blocked).
-- `make test-integration`: Run integration tests against real Postgres+pgvector and Redis (`pytest -m integration --integration`).
+- `make test-integration`: Run integration tests against real Postgres+pgvector and Redis (`pytest -m integration --integration`), including the retrieval quality/load benchmark (recall@5, p95 latency, memory; results in `evaluation/results/retrieval_benchmark.json`).
 - `make lint`: Run `ruff` and `mypy app/`.
 - `make eval`: Run the 30-item golden dental Q&A evaluation harness (`evaluation/run_eval.py`) measuring faithfulness, citation precision, and answer relevancy.
 - `make ingest FILE=path/to/book.pdf`: Run page-level triage on a local PDF.
@@ -268,7 +269,8 @@ CI (`.github/workflows/ci.yml`) runs lint and type checks, the unit tests with a
 
 | Method | Endpoint | Description |
 |---|---|---|
-| `GET` | `/health` | Application, database, pgvector, and LLM readiness checks |
+| `GET` | `/health` | Application, database, pgvector, LLM and model status |
+| `GET` | `/ready` | Readiness probe: 200 once the embedding/reranker models and the agent graph are loaded, else 503 |
 | `POST` | `/api/v1/auth/register` | Register a new dental student account |
 | `POST` | `/api/v1/auth/login` | Authenticate: 15-minute access token in the body, refresh token in an httpOnly cookie |
 | `POST` | `/api/v1/auth/refresh` | Rotate the refresh cookie and get a new access token |

@@ -192,8 +192,10 @@ class Settings(BaseSettings):
     EMBED_BACKEND: str = "model"
     RERANK_BACKEND: str = "model"
     RERANK_MODEL: str = "BAAI/bge-reranker-v2-m3"
-    # Normalized (sigmoid) reranker score a chunk must reach to count as evidence.
-    RERANK_MIN_SCORE: float = 0.05
+    # Normalized (sigmoid) bge-reranker-v2-m3 score a chunk must reach to count as evidence.
+    # Calibrated on tests/fixtures/retrieval_corpus.json: unanswerable questions scored at most
+    # 0.0009, the weakest truly relevant passage 0.077. Recalibrate if the model changes.
+    RERANK_MIN_SCORE: float = 0.01
     # Threads for embedding/reranking (CPU-bound; keeps the event loop free).
     MODEL_MAX_THREADS: int = 2
     RETRIEVAL_DENSE_TOPK: int = 50

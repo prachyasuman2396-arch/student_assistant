@@ -11,6 +11,23 @@ from app.prompts.research import RESEARCH_SYNTHESIS_SYSTEM_PROMPT
 from app.core.logging import logger
 
 
+_EVIDENCE_LABELS = {
+    "rag": "searching the student's documents",
+    "research": "searching the research literature",
+    "web": "searching trusted web sources",
+}
+
+
+def _has_sources(result: Any) -> bool:
+    """True if an evidence task actually returned sources (chunks, papers or web cards)."""
+    out = result.output if isinstance(result.output, dict) else {}
+    cites = result.citations or {}
+    return bool(
+        out.get("chunks") or out.get("articles") or out.get("cards")
+        or any(cites.get(k) for k in ("documents", "research_papers", "web_sources"))
+    )
+
+
 class TutorWorker(BaseWorker):
     """
     Specialized pedagogical tutor worker.
@@ -35,6 +52,7 @@ class TutorWorker(BaseWorker):
 
         # Gather upstream evidence if available
         evidence_sections: List[str] = []
+        searched_without_results: List[str] = []
         merged_citations: Dict[str, List[Any]] = {"documents": [], "research_papers": [], "web_sources": []}
         has_web_evidence = False
 
@@ -48,7 +66,10 @@ class TutorWorker(BaseWorker):
 
             if isinstance(dep_res.output, dict):
                 text = dep_res.output.get("text", "")
-                if text:
+                if dep_res.worker in _EVIDENCE_LABELS and not _has_sources(dep_res):
+                    # A search that found nothing is not evidence (Phase 3.6 relevance gate).
+                    searched_without_results.append(_EVIDENCE_LABELS[dep_res.worker])
+                elif text:
                     evidence_sections.append(fence(f"{dep_res.worker}_evidence", text, source=f"task {dep_id}"))
 
             if dep_res.citations:
@@ -73,6 +94,14 @@ class TutorWorker(BaseWorker):
             if context.get("history") else ""
         )
 
+        no_grounding_note = (
+            "\n\nNO SOURCE EVIDENCE: " + "; ".join(sorted(set(searched_without_results)))
+            + " found nothing relevant to this question. Answer from general knowledge, say clearly "
+            "that this part of the answer is not backed by the student's sources, and do not cite "
+            "documents, papers or web pages."
+            if searched_without_results else ""
+        )
+
         if has_evidence:
             web_fence_note = (
                 "\n\nWEB EVIDENCE GUARDRAILS:\n"
@@ -90,12 +119,14 @@ class TutorWorker(BaseWorker):
                 f"TASK GOAL: {task.description}\n\n"
                 f"EVIDENCE DOSSIER:\n" + "\n\n".join(evidence_sections) + web_fence_note + "\n\n"
                 "Provide a comprehensive, pedagogical, evidence-grounded answer based strictly on the above dossier."
+                + no_grounding_note
             )
         else:
             prompt_content = (
                 (f"{context_block}\n\n" if context_block else "")
                 + history_block
                 + f"Student Question: {query}\n\nTASK GOAL: {task.description}"
+                + no_grounding_note
             )
 
         messages = [

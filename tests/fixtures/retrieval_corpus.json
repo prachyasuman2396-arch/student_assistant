@@ -1,0 +1,76 @@
+{
+  "description": "Small hand-written dental corpus for retrieval quality tests. Each query lists the passages that answer it; 'unanswerable' queries have none and calibrate the relevance gate.",
+  "documents": {
+    "endo.pdf": [
+      {"id": "endo-1", "page": 12, "text": "Reversible pulpitis is mild inflammation of the pulp. A cold stimulus produces a sharp pain that subsides within a few seconds once the stimulus is removed, and the tooth responds normally to percussion."},
+      {"id": "endo-2", "page": 13, "text": "Irreversible pulpitis is inflammation the pulp cannot recover from. Pain to cold or heat lingers for more than thirty seconds after the stimulus is removed, may be spontaneous, and often keeps the patient awake at night."},
+      {"id": "endo-3", "page": 14, "text": "Pulp necrosis follows untreated irreversible pulpitis. The necrotic tooth does not respond to cold or electric pulp testing, and a periapical radiolucency may develop as infection spreads beyond the apex."},
+      {"id": "endo-4", "page": 22, "text": "The smear layer is a film of microcrystalline debris, dentin chips, pulp tissue remnants and bacteria produced on canal walls by rotary and hand instrumentation."},
+      {"id": "endo-5", "page": 23, "text": "Sodium hypochlorite dissolves organic tissue and is antibacterial, while EDTA chelates calcium and removes the inorganic part of the smear layer. A final rinse alternates the two irrigants."},
+      {"id": "endo-6", "page": 30, "text": "Working length is the distance from a coronal reference point to the apical constriction. It is determined with an electronic apex locator and confirmed with a radiograph of a file in the canal."},
+      {"id": "endo-7", "page": 41, "text": "Calcium hydroxide is placed as an intracanal medicament between appointments because its high pH kills residual bacteria and neutralizes endotoxin."},
+      {"id": "endo-8", "page": 55, "text": "Gutta-percha with a sealer is compacted using lateral or warm vertical condensation to obturate the root canal system three-dimensionally."}
+    ],
+    "perio.pdf": [
+      {"id": "perio-1", "page": 8, "text": "Gingivitis is plaque-induced inflammation of the gingiva without loss of attachment. Gums bleed on probing and the condition is fully reversible with improved oral hygiene."},
+      {"id": "perio-2", "page": 9, "text": "Periodontitis destroys the periodontal ligament and alveolar bone. Clinical attachment loss and pocket depths over four millimetres distinguish it from gingivitis."},
+      {"id": "perio-3", "page": 17, "text": "Scaling and root planing removes subgingival calculus and smooths the root surface so the pocket epithelium can reattach. It is the first phase of non-surgical periodontal therapy."},
+      {"id": "perio-4", "page": 25, "text": "Smoking and poorly controlled diabetes are the strongest modifiable risk factors for periodontitis; both impair healing and neutrophil function."},
+      {"id": "perio-5", "page": 31, "text": "Chlorhexidine gluconate 0.12 percent mouthwash reduces plaque but can stain teeth brown and alter taste with long-term use."}
+    ],
+    "anaesthesia.pdf": [
+      {"id": "la-1", "page": 4, "text": "Lidocaine is an amide local anaesthetic. The maximum recommended dose with adrenaline is about 7 mg per kg of body weight, and 4.4 mg per kg without a vasoconstrictor."},
+      {"id": "la-2", "page": 6, "text": "Early signs of local anaesthetic systemic toxicity include circumoral numbness, tinnitus, a metallic taste and agitation, progressing to seizures and cardiovascular collapse."},
+      {"id": "la-3", "page": 11, "text": "The inferior alveolar nerve block deposits anaesthetic near the mandibular foramen and numbs the mandibular teeth, the lower lip and the chin on that side."},
+      {"id": "la-4", "page": 12, "text": "Articaine contains a thiophene ring and an ester side chain, so it is partly metabolised in plasma and diffuses well through bone, which is why buccal infiltration can work in the mandible."}
+    ],
+    "caries.pdf": [
+      {"id": "car-1", "page": 3, "text": "Dental caries results from acid produced when Streptococcus mutans and lactobacilli ferment dietary sugars, demineralising enamel below the critical pH of about 5.5."},
+      {"id": "car-2", "page": 7, "text": "Fluoride promotes remineralisation and forms fluorapatite, which is more resistant to acid dissolution than hydroxyapatite."},
+      {"id": "car-3", "page": 15, "text": "Pit and fissure sealants are resin coatings applied to occlusal surfaces of molars to prevent caries in deep grooves that toothbrush bristles cannot clean."},
+      {"id": "car-4", "page": 19, "text": "Glass ionomer cement bonds chemically to tooth structure and releases fluoride, making it useful for restorations in patients at high caries risk."}
+    ],
+    "oral_path.pdf": [
+      {"id": "path-1", "page": 44, "text": "Oral lichen planus presents as white lacy striae, called Wickham striae, usually on the buccal mucosa bilaterally; the erosive form can be painful."},
+      {"id": "path-2", "page": 52, "text": "Leukoplakia is a white patch that cannot be rubbed off and cannot be characterised clinically as any other disease. It is potentially malignant and should be biopsied."},
+      {"id": "path-3", "page": 60, "text": "An ameloblastoma is a benign but locally aggressive odontogenic tumour, most often in the posterior mandible, with a multilocular soap-bubble radiographic appearance."}
+    ],
+    "ortho.pdf": [
+      {"id": "ortho-1", "page": 10, "text": "In an Angle Class II malocclusion the mesiobuccal cusp of the maxillary first molar occludes anterior to the buccal groove of the mandibular first molar."},
+      {"id": "ortho-2", "page": 26, "text": "Orthodontic brackets are bonded to etched enamel with a light-cured composite adhesive after the surface is primed."}
+    ]
+  },
+  "queries": [
+    {"q": "Why does the pain from cold keep going for a long time with irreversible pulpitis?", "relevant": ["endo-2"]},
+    {"q": "how do I tell reversible from irreversible pulpitis", "relevant": ["endo-1", "endo-2"]},
+    {"q": "what is the smear layer made of", "relevant": ["endo-4"]},
+    {"q": "Which irrigant removes the inorganic part of the smear layer?", "relevant": ["endo-5"]},
+    {"q": "How is working length determined in root canal treatment?", "relevant": ["endo-6"]},
+    {"q": "Why use calcium hydroxide between endodontic visits?", "relevant": ["endo-7"]},
+    {"q": "What material is used to fill the root canal?", "relevant": ["endo-8"]},
+    {"q": "tooth not responding to pulp testing with a dark spot at the root tip on x-ray", "relevant": ["endo-3"]},
+    {"q": "difference between gingivitis and periodontitis", "relevant": ["perio-1", "perio-2"]},
+    {"q": "first step of non-surgical gum treatment", "relevant": ["perio-3"]},
+    {"q": "risk factors for gum disease I can change", "relevant": ["perio-4"]},
+    {"q": "side effects of chlorhexidine mouthwash", "relevant": ["perio-5"]},
+    {"q": "maximum dose of lidocaine with epinephrine", "relevant": ["la-1"]},
+    {"q": "signs of local anesthetic overdose", "relevant": ["la-2"]},
+    {"q": "Why can articaine infiltration work in the lower jaw?", "relevant": ["la-4"]},
+    {"q": "Which areas go numb after an IANB?", "relevant": ["la-3"]},
+    {"q": "Which bacteria cause tooth decay and at what pH does enamel dissolve?", "relevant": ["car-1"]},
+    {"q": "how does fluoride protect teeth", "relevant": ["car-2"]},
+    {"q": "Which restorative material releases fluoride?", "relevant": ["car-4"]},
+    {"q": "white lace-like lines on both cheeks", "relevant": ["path-1"]},
+    {"q": "should a white patch that won't wipe off be biopsied", "relevant": ["path-2"]},
+    {"q": "multilocular soap bubble lesion in the back of the mandible", "relevant": ["path-3"]},
+    {"q": "molar relationship in Class II", "relevant": ["ortho-1"]}
+  ],
+  "unanswerable": [
+    "What torque should an implant abutment screw be tightened to?",
+    "How long should a patient wait after tooth whitening before drinking coffee?",
+    "What is the capital of Australia?",
+    "Recommended antibiotic prophylaxis regimen before extraction in a patient with a prosthetic heart valve",
+    "How do I bake sourdough bread?",
+    "What are the indications for a zirconia crown versus lithium disilicate?"
+  ]
+}
