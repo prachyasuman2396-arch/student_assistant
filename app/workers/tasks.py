@@ -5,19 +5,31 @@ from app.workers.runtime import run
 
 
 @celery_app.task(name="app.workers.tasks.dead_letter_handler", queue="dlq")
-def dead_letter_handler(doc_id: str, user_id: str, error_payload: Dict[str, Any]) -> Dict[str, Any]:
-    """Dead-letter queue sink for permanently failed ingestion jobs."""
-    logger.error(f"[DLQ] Ingestion permanently failed for doc={doc_id} user={user_id}: {error_payload}")
-    return {"doc_id": doc_id, "user_id": user_id, "status": "dlq", "error": error_payload}
+def dead_letter_handler(doc_id: str, user_id: str, error_payload: Dict[str, Any], attempts: int = 0) -> Dict[str, Any]:
+    """Dead-letter sink for ingestion that failed every retry: marks the document failed (the
+    student sees it and can retry) and logs it for operators."""
+    async def _mark() -> bool:
+        from app.documents.lifecycle import mark_dead_lettered
+        from app.workers.runtime import worker_sessionmaker
+
+        async with worker_sessionmaker()() as session:
+            return await mark_dead_lettered(session, doc_id, error_payload, attempts)
+
+    found = run(_mark())
+    logger.error(f"[DLQ] Ingestion permanently failed for doc={doc_id} user={user_id} "
+                 f"after {attempts} attempts: {error_payload}")
+    return {"doc_id": doc_id, "user_id": user_id, "status": "dead_lettered" if found else "document_gone",
+            "error": error_payload}
 
 
-async def _run_async_ingestion(document_id: str, user_id: str) -> Dict[str, Any]:
+async def _run_async_ingestion(document_id: str, user_id: str, final_attempt: bool) -> Dict[str, Any]:
     from app.documents.ingestion_service import IngestionService
     from app.workers.runtime import worker_sessionmaker
 
     async with worker_sessionmaker()() as session:
         service = IngestionService(session)
-        doc = await service.run_ingestion_pipeline(document_id=document_id, user_id=user_id)
+        doc = await service.run_ingestion_pipeline(document_id=document_id, user_id=user_id,
+                                                   final_attempt=final_attempt)
         return {
             "document_id": doc.id,
             "status": doc.status,
@@ -27,35 +39,44 @@ async def _run_async_ingestion(document_id: str, user_id: str) -> Dict[str, Any]
         }
 
 
-@celery_app.task(
-    bind=True,
-    name="app.workers.tasks.ingest_document_task",
-    max_retries=3,
-    default_retry_delay=5,
-)
+@celery_app.task(bind=True, name="app.workers.tasks.ingest_document_task", acks_late=True)
 def ingest_document_task(self, document_id: str, user_id: str) -> Dict[str, Any]:
-    """
-    Celery ingestion entrypoint:
-      triage -> extract -> chunk -> embed -> store -> status="ready"
-    Retries 3x with exponential backoff, routing permanent failures to DLQ.
-    """
-    try:
-        return run(_run_async_ingestion(document_id=document_id, user_id=user_id))
-    except Exception as exc:
-        retry_num = self.request.retries
-        if retry_num < self.max_retries:
-            countdown = 5 * (2 ** retry_num)
-            logger.warning(
-                f"Retrying ingestion for doc={document_id} (attempt {retry_num + 1}/{self.max_retries}) in {countdown}s"
-            )
-            raise self.retry(exc=exc, countdown=countdown)
+    """triage -> extract -> chunk -> embed -> store -> ready. Transient failures retry with
+    exponential backoff (INGESTION_MAX_RETRIES); then the dead-letter handler marks the document
+    failed. A deleted document is a permanent error: no retry, no dead letter. Re-running is
+    safe: chunk storage is idempotent."""
+    from app.core.config import settings
+    from app.documents.lifecycle import DocumentNotFoundError
 
-        dead_letter_handler.delay(
-            document_id,
-            user_id,
-            {"error": str(exc), "error_type": type(exc).__name__},
-        )
+    retries = self.request.retries
+    final = retries >= settings.INGESTION_MAX_RETRIES
+    try:
+        return run(_run_async_ingestion(document_id, user_id, final_attempt=final))
+    except DocumentNotFoundError:
+        logger.info(f"Ingestion skipped: doc={document_id} no longer exists.")
+        return {"document_id": document_id, "status": "deleted"}
+    except Exception as exc:
+        if not final:
+            countdown = 5 * (2 ** retries)
+            logger.warning(f"Retrying ingestion for doc={document_id} "
+                           f"(attempt {retries + 1}/{settings.INGESTION_MAX_RETRIES}) in {countdown}s: {exc!r}")
+            raise self.retry(exc=exc, countdown=countdown, max_retries=settings.INGESTION_MAX_RETRIES)
+        dead_letter_handler.delay(document_id, user_id,
+                                  {"error": str(exc)[:500], "error_type": type(exc).__name__}, retries + 1)
         raise
+
+
+@celery_app.task(name="app.workers.tasks.reconcile_stuck_documents")
+def reconcile_stuck_documents() -> Dict[str, Any]:
+    """Beat: re-queue documents stuck in queued/processing (lost messages, killed workers)."""
+    async def _go() -> Dict[str, Any]:
+        from app.documents.lifecycle import reconcile_stuck
+        from app.workers.runtime import worker_sessionmaker
+
+        async with worker_sessionmaker()() as session:
+            return await reconcile_stuck(session)
+
+    return run(_go())
 
 
 @celery_app.task(name="app.workers.tasks.consolidation_job_task")

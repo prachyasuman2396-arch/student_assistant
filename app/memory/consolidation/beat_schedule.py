@@ -41,4 +41,9 @@ CELERY_BEAT_SCHEDULE = {
         "schedule": crontab(hour=7, minute=0),  # Daily 07:00
         "args": ("retention",),
     },
+    # Not memory: ingestion recovery, sent to the ingestion queue (see celery_app.task_routes).
+    "documents-reconcile-stuck": {
+        "task": "app.workers.tasks.reconcile_stuck_documents",
+        "schedule": crontab(minute="*/10"),
+    },
 }

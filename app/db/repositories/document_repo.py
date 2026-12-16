@@ -42,12 +42,13 @@ class DocumentRepository:
 
     async def find_by_content_hash(self, user_id: str, content_hash: str) -> Optional[Document]:
         """Detect duplicate file uploads for this student."""
-        stmt = select(Document).where(
-            and_(
-                Document.user_id == user_id,
-                Document.content_hash == content_hash,
-                Document.status.in_(["completed", "ready", "queued", "processing"]),
-            )
+        # Failed documents count too: re-uploading the same file retries that document instead
+        # of creating a duplicate. Newest first, since older code could leave several rows.
+        stmt = (
+            select(Document)
+            .where(and_(Document.user_id == user_id, Document.content_hash == content_hash))
+            .order_by(desc(Document.created_at))
+            .limit(1)
         )
         result = await self.session.execute(stmt)
         return result.scalar_one_or_none()

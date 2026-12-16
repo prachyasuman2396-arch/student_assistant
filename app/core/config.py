@@ -239,6 +239,11 @@ class Settings(BaseSettings):
     CONSOLIDATION_LOCK_TTL_SECONDS: int = 3600
     # Database connections per Celery worker process (one engine per process).
     WORKER_DB_POOL_SIZE: int = 2
+    # Ingestion recovery: documents queued/processing longer than this are re-queued by the
+    # reconciler, at most DOC_MAX_RECOVERY_ATTEMPTS times, then marked failed.
+    DOC_STUCK_TTL_MINUTES: int = 30
+    DOC_MAX_RECOVERY_ATTEMPTS: int = 3
+    INGESTION_MAX_RETRIES: int = 3
     PROCEDURAL_MIN_SUPPORT: int = 3
     PROCEDURAL_BACKTEST_WINDOW: int = 5
     PROCEDURAL_BACKTEST_PASS: int = 3

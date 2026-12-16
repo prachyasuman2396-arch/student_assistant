@@ -111,6 +111,15 @@ class IngestionService:
         dedup_hash = self.compute_dedup_key(file_bytes, user_id)
         existing_doc = await self.repo.find_by_content_hash(user_id=user_id, content_hash=dedup_hash)
         if existing_doc:
+            from app.documents.lifecycle import can_retry, requeue
+
+            if can_retry(existing_doc):
+                # Uploading the same file again after a failed or stuck ingestion retries it,
+                # instead of returning the failed record forever.
+                if not os.path.exists(existing_doc.file_path):
+                    existing_doc.file_path = await UploadStorage.save_bytes(file_bytes)
+                logger.info(f"Re-upload of failed/stuck doc {existing_doc.id}: requeued")
+                return await requeue(self.session, existing_doc, "re-uploaded", reset_attempts=True)
             logger.info(f"Idempotent upload hit for user={user_id}: returning existing doc {existing_doc.id}")
             return existing_doc
 
@@ -142,14 +151,16 @@ class IngestionService:
         return doc_record
 
     @traceable(name="ingest_document_pipeline", run_type="chain")
-    async def run_ingestion_pipeline(self, document_id: str, user_id: str) -> Document:
+    async def run_ingestion_pipeline(self, document_id: str, user_id: str, final_attempt: bool = True) -> Document:
         """
         Full multi-extractor ingestion pipeline:
           triage -> extract -> chunk -> embed -> store -> status="ready"
         """
         doc = await self.repo.get_by_id(document_id=document_id, user_id=user_id)
         if not doc:
-            raise ValueError(f"Document {document_id} not found for user {user_id}")
+            from app.documents.lifecycle import DocumentNotFoundError
+
+            raise DocumentNotFoundError(f"Document {document_id} not found for user {user_id}")
 
         await self.repo.update_status(document_id=document_id, status="processing")
         stage = "triage"
@@ -229,9 +240,10 @@ class IngestionService:
 
         except Exception as e:
             logger.error(f"Ingestion failed at stage '{stage}' for doc {document_id}: {e}", exc_info=True)
+            # Between retries the document is still queued; only the last attempt marks it failed.
             await self.repo.update_status(
                 document_id=document_id,
-                status="failed",
+                status="failed" if final_attempt else "queued",
                 error_message=str(e),
                 last_error={"stage": stage, "error": str(e), "error_type": type(e).__name__},
             )

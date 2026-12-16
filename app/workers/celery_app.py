@@ -34,6 +34,7 @@ celery_app.conf.update(
         "app.workers.tasks.ingest_document_task": {"queue": "ingestion"},
         "app.workers.tasks.dead_letter_handler": {"queue": "dlq"},
         "app.workers.tasks.consolidation_job_task": {"queue": "consolidation"},
+        "app.workers.tasks.reconcile_stuck_documents": {"queue": "ingestion"},
     },
     beat_schedule=CELERY_BEAT_SCHEDULE,
 )

@@ -73,3 +73,83 @@ async def test_reingesting_a_document_replaces_its_chunks_with_the_same_ids(worl
 
     assert first and first == second  # deterministic ids, no duplicates
     assert doc.status == "ready" and doc.chunk_count == len(second)
+
+
+async def test_failed_document_can_be_retried_by_reupload_and_by_endpoint(world):
+    import io
+
+    from httpx import ASGITransport, AsyncClient
+
+    from app.api.dependencies import get_current_user, get_db
+    from app.main import app
+
+    maker, uid = world["maker"], world["user_id"]
+    data = pdf_bytes()
+
+    async def db():
+        async with maker() as s:
+            yield s
+
+    app.dependency_overrides[get_current_user] = lambda: User(id=uid, email="x@test.invalid", hashed_password="x",
+                                                             is_active=True, token_version=0)
+    app.dependency_overrides[get_db] = db
+    try:
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as c:
+            up = (await c.post("/api/v1/documents/upload",
+                               files={"file": ("t.pdf", io.BytesIO(data), "application/pdf")})).json()
+            async with maker() as s:  # ingestion failed for good
+                doc = await s.get(Document, up["id"])
+                doc.status, doc.error_message, doc.ingestion_attempts = "failed", "boom", 2
+                await s.commit()
+
+            again = (await c.post("/api/v1/documents/upload",
+                                  files={"file": ("t.pdf", io.BytesIO(data), "application/pdf")})).json()
+            assert again["id"] == up["id"] and again["status"] == "queued"  # same doc, retried
+
+            assert (await c.post(f"/api/v1/documents/{up['id']}/retry")).status_code == 409  # queued, not stuck
+            async with maker() as s:
+                doc = await s.get(Document, up["id"])
+                doc.status = "failed"
+                await s.commit()
+            retried = await c.post(f"/api/v1/documents/{up['id']}/retry")
+            assert retried.status_code == 200 and retried.json()["status"] == "queued"
+    finally:
+        app.dependency_overrides.clear()
+    async with maker() as s:
+        assert (await s.get(Document, up["id"])).ingestion_attempts == 0
+
+
+async def test_reconciler_requeues_stuck_documents_then_gives_up(world):
+    from datetime import datetime, timedelta, timezone
+
+    from app.documents.lifecycle import reconcile_stuck
+
+    maker, uid = world["maker"], world["user_id"]
+    path = world["dir"] / "s.pdf"
+    path.write_bytes(pdf_bytes())
+    doc_id = await make_doc(maker, uid, path)
+    sent = []
+    later = datetime.now(timezone.utc) + timedelta(minutes=settings.DOC_STUCK_TTL_MINUTES + 1)
+
+    for attempt in range(1, settings.DOC_MAX_RECOVERY_ATTEMPTS + 1):
+        async with maker() as s:
+            out = await reconcile_stuck(s, now=later + timedelta(hours=attempt), send=lambda d, u: sent.append(d))
+        assert doc_id in out["requeued"]
+    async with maker() as s:
+        out = await reconcile_stuck(s, now=later + timedelta(days=1), send=lambda d, u: sent.append(d))
+        doc = await s.get(Document, doc_id)
+    assert doc_id in out["failed"] and doc.status == "failed" and doc.last_error["error"] == "stuck"
+    assert sent.count(doc_id) == settings.DOC_MAX_RECOVERY_ATTEMPTS
+
+
+async def test_dead_letter_marks_the_document_failed(world):
+    from app.documents.lifecycle import mark_dead_lettered
+
+    maker, uid = world["maker"], world["user_id"]
+    path = world["dir"] / "d.pdf"
+    path.write_bytes(pdf_bytes())
+    doc_id = await make_doc(maker, uid, path)
+    async with maker() as s:
+        assert await mark_dead_lettered(s, doc_id, {"error": "x", "error_type": "RuntimeError"}, attempts=4)
+        doc = await s.get(Document, doc_id)
+    assert doc.status == "failed" and doc.last_error["dead_lettered"] is True and doc.last_error["attempts"] == 4

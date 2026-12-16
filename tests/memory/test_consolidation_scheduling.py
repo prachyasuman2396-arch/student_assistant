@@ -34,7 +34,8 @@ def test_consolidation_runs_on_its_own_queue():
     route = celery_app.conf.task_routes["app.workers.tasks.consolidation_job_task"]
     assert route == {"queue": "consolidation"}
     assert "consolidation" in {q.name for q in celery_app.conf.task_queues}
-    jobs = {entry["args"][0] for entry in CELERY_BEAT_SCHEDULE.values()}
+    jobs = {entry["args"][0] for entry in CELERY_BEAT_SCHEDULE.values()
+            if entry["task"] == "app.workers.tasks.consolidation_job_task"}
     assert {"episodic_to_semantic", "semantic_decay_dedup", "archive_forgotten", "embed_missing", "retention"} <= jobs
 
 

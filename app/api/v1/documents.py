@@ -105,6 +105,24 @@ async def get_document(
     )
 
 
+@router.post("/{document_id}/retry", response_model=DocumentResponse)
+async def retry_document(
+    document_id: str,
+    current_user: User = Depends(get_current_user),
+    session: AsyncSession = Depends(get_db),
+):
+    """Retry ingestion of a failed document, or one stuck in queued/processing."""
+    from app.documents.lifecycle import can_retry, requeue
+
+    doc = await DocumentRepository(session).get_by_id(document_id=document_id, user_id=current_user.id)
+    if not doc:
+        raise HTTPException(status_code=404, detail="Document not found or access denied.")
+    if not can_retry(doc):
+        raise HTTPException(status_code=409, detail=f"Document is {doc.status}; only failed or stuck documents can be retried.")
+    doc = await requeue(session, doc, "manual retry", reset_attempts=True)
+    return DocumentResponse.model_validate(doc, from_attributes=True)
+
+
 @router.delete("/{document_id}", status_code=status.HTTP_204_NO_CONTENT)
 async def delete_document(
     document_id: str,

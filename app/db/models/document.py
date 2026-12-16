@@ -28,6 +28,8 @@ class Document(Base, TimestampMixin):
     )  # queued, pending, processing, ready, completed, failed
     error_message: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
     last_error: Mapped[Optional[dict]] = mapped_column(JSON, nullable=True)
+    # Times the reconciler re-queued this document after it got stuck (reset on manual retry).
+    ingestion_attempts: Mapped[int] = mapped_column(Integer, default=0, server_default="0", nullable=False)
     triage_summary: Mapped[Optional[dict]] = mapped_column(JSON, nullable=True)
 
     # Ingestion provenance and deduplication metadata

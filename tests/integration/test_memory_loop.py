@@ -79,7 +79,7 @@ def classifier(summary):
 async def run_beat_job(job_type, user_id, now):
     """Run the task a beat schedule entry sends, as the consolidation worker would: in its own
     thread (the worker's own event loop via asyncio.run), not inside the test's loop."""
-    entry = next(e for e in CELERY_BEAT_SCHEDULE.values() if e["args"][0] == job_type)
+    entry = next(e for e in CELERY_BEAT_SCHEDULE.values() if e.get("args", (None,))[0] == job_type)
     task = celery_app.tasks[entry["task"]]
     assert celery_app.conf.task_routes[entry["task"]]["queue"] == "consolidation"
     result = await asyncio.to_thread(
