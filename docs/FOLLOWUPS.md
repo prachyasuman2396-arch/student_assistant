@@ -153,3 +153,21 @@ Each entry names where it was found and which phase should own it.
 - **Orphaned upload files** from crashes between the file move and the database insert are not
   swept. Add a periodic sweep of files with no document row. Owner: **Phase 9**.
 
+## Found in Phase 7
+
+- **LLM prices are not configured** (`LLM_PRICING_JSON` is empty), so cost metrics read 0 until
+  someone enters the contracted prices for the configured models. Owner: **ops / finance**.
+- **Model IDs were chosen from the providers' public docs on 2026-12-16** (no API key here); the
+  startup check is what guarantees them. Revisit when a provider announces deprecations.
+  Owner: **ops** (subscribe to Groq and Gemini deprecation notices).
+- **Celery workers export no Prometheus metrics** (only logs and spans). Add a metrics port or
+  the Celery exporter for queue depth, task latency and failures. Owner: **Phase 9**.
+- **No OTel collector or dashboards are shipped** in compose; spans and metrics need a backend
+  (e.g. Tempo/Jaeger and Prometheus/Grafana) and alerts (readiness, fallback rate,
+  evidence-limited rate, cost per turn). Owner: **Phase 9**.
+- **Each gunicorn worker loads its own copy of the models** (about 3.7 GB RSS each, measured in the container). A separate
+  embedding/rerank service would let the API scale workers cheaply (see the Phase 3 follow-up on
+  retrieval throughput). Owner: deployment sizing.
+- **/metrics is unauthenticated** by design (scrapers); it must not be exposed publicly.
+  Owner: **deployment** (proxy rule).
+

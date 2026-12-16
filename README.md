@@ -290,7 +290,9 @@ CI (`.github/workflows/ci.yml`) runs lint and type checks, the unit tests with a
 | Method | Endpoint | Description |
 |---|---|---|
 | `GET` | `/health` | Application, database, pgvector, LLM and model status |
-| `GET` | `/ready` | Readiness probe: 200 once the embedding/reranker models and the agent graph are loaded, else 503 |
+| `GET` | `/live` | Liveness probe: the process is up (checks nothing else) |
+| `GET` | `/metrics` | Prometheus metrics (latency, LLM fallbacks/tokens/cost, retrieval hit rate, answer outcomes); internal only |
+| `GET` | `/ready` | Readiness probe: database, Redis, models, agent graph and checkpointer; 503 with per-check detail if any fails |
 | `POST` | `/api/v1/auth/register` | Register a new dental student account |
 | `POST` | `/api/v1/auth/login` | Authenticate: 15-minute access token in the body, refresh token in an httpOnly cookie |
 | `POST` | `/api/v1/auth/refresh` | Rotate the refresh cookie and get a new access token |

@@ -1,5 +1,43 @@
 # Migration Notes
 
+## Production deployment and operations (Phase 7)
+
+Apply migration `013_mcp_audit_logs`.
+
+### Images and server
+- Three image targets: `api` (gunicorn + uvicorn workers; no Chromium, no docling), `worker`
+  (Celery; adds docling) and `api-browser` (adds Playwright/Chromium; only if
+  `WEB_WORKER_PLAYWRIGHT_ENABLED=true`). Compose builds `api` and `worker`.
+- Containers run as the non-root user `app` (uid 10001) under `tini`; the base image is pinned by
+  digest. Torch is the CPU build (no CUDA libraries): `api` image 2.9 GB, `worker` 3.3 GB (the
+  default CUDA torch made the API image 10.8 GB).
+- The API runs `gunicorn -c gunicorn.conf.py` (`WEB_CONCURRENCY` workers, default 2; each loads
+  the models: about 3.7 GB RSS per worker, measured). SIGTERM drains in-flight requests for `GRACEFUL_TIMEOUT` (30 s).
+- Model weights live on the `models` volume (`HF_HOME=/models`), not in the image.
+- Requirements are split: `requirements.txt` (API and workers), `requirements-ingest.txt`
+  (docling), `requirements-browser.txt` (Playwright); `make lock` compiles all three against the
+  core lock. `fastembed` and `rank-bm25` (unused) are removed.
+
+### Probes, logs, traces, metrics
+- `GET /live` (liveness, checks nothing) and `GET /ready` (database, Redis, models, graph runtime,
+  checkpointer; 503 with per-check detail). Point orchestrator probes at these; `/health` remains.
+- Logs are JSON lines by default (`LOG_FORMAT=json|text`) with `request_id`, `user` (a keyed hash,
+  never the id), `trace_id`, `span_id`.
+- OpenTelemetry spans for requests, graph nodes, worker tasks and LLM calls; set
+  `OTEL_EXPORTER_OTLP_ENDPOINT` (e.g. `http://otel-collector:4318/v1/traces`) to export.
+- Prometheus metrics at `GET /metrics`. Restrict it to your internal network at the proxy.
+- Cost metrics need prices: `LLM_PRICING_JSON='{"model-id": [usd_per_1M_input, usd_per_1M_output]}'`.
+  It is empty by default (unpriced models report tokens and a cost of 0).
+
+### Behavior
+- A streaming chat whose client disconnects is cancelled (no assistant message, no memory update).
+- MCP audit logs are stored in the database (`mcp_audit_logs`); the in-memory buffer is gone.
+- **LLM model defaults changed** (the old ones were preview-only or retired):
+  `GROQ_MODEL=openai/gpt-oss-120b`, `GROQ_FAST_MODEL=openai/gpt-oss-20b`,
+  `GEMINI_MODEL=gemini-3.8-flash`, `GEMINI_FLASH_MODEL=gemini-3.5-flash-lite`,
+  `GEMINI_VISION_MODEL=gemini-3.8-flash`. Startup checks them against each provider when a key is
+  set; **production refuses to start if a configured model is not offered**.
+
 ## Ingestion and workers (Phase 6)
 
 Apply migration `012_document_ingestion_attempts`.
