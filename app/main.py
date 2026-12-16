@@ -7,7 +7,6 @@ from app.core.logging import logger
 from app.core.request_context import RequestIdMiddleware
 from app.core.observability import configure_observability
 from app.api.v1 import api_v1_router, health_router
-from app.db.session import init_vector_extension
 from app.graph.runtime import graph_runtime
 from app.rag.models import warm_up_models
 
@@ -18,7 +17,8 @@ async def lifespan(app: FastAPI):
     logger.info(f"Starting {settings.APP_NAME} in {settings.ENVIRONMENT} mode...")
     configure_observability()
     os.makedirs(settings.UPLOAD_STORAGE_DIR, exist_ok=True)
-    await init_vector_extension()
+    # The schema (pgvector extension included) is managed by Alembic: the one-shot `migrate`
+    # compose service runs before the API starts. Nothing here changes the schema.
     # Embedding and reranker models load once per process (raises in production on failure).
     await warm_up_models()
     # Router, workers, graph and the pooled checkpointer are built once per process.

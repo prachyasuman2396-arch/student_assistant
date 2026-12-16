@@ -45,6 +45,23 @@ services:
       timeout: 3s
       retries: 5
 
+  # Schema migrations: one-shot, before anything that uses the database starts. The API and
+  # workers never migrate on startup (several replicas would race).
+  migrate:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: dental_assistant_migrate
+    restart: "no"
+    command: ["alembic", "upgrade", "head"]
+    depends_on:
+      db:
+        condition: service_healthy
+    env_file:
+      - path: .env
+        required: false  # secrets are enforced by the ${VAR:?} interpolation above
+    environment: *app-env
+
   backend:
     build:
       context: .
@@ -52,6 +69,8 @@ services:
     container_name: dental_assistant_api
     restart: unless-stopped
     depends_on:
+      migrate:
+        condition: service_completed_successfully
       db:
         condition: service_healthy
       redis:
@@ -73,6 +92,8 @@ services:
     restart: unless-stopped
     command: celery -A app.workers.celery_app worker -Q ingestion,dlq --loglevel=info --concurrency=2
     depends_on:
+      migrate:
+        condition: service_completed_successfully
       db:
         condition: service_healthy
       redis:
@@ -93,6 +114,8 @@ services:
     restart: unless-stopped
     command: celery -A app.workers.celery_app worker -Q consolidation --loglevel=info --concurrency=1
     depends_on:
+      migrate:
+        condition: service_completed_successfully
       db:
         condition: service_healthy
       redis:
@@ -112,6 +135,8 @@ services:
     restart: unless-stopped
     command: celery -A app.workers.celery_app beat --loglevel=info --schedule /tmp/celerybeat-schedule
     depends_on:
+      migrate:
+        condition: service_completed_successfully
       redis:
         condition: service_healthy
     env_file:
