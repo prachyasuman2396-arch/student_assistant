@@ -114,3 +114,29 @@ async def test_provider_failures_are_recorded_and_replayed(tmp_path):
     with pytest.raises(Exception) as exc:
         await CassetteClient(ProviderName.GEMINI, play).generate([LLMMessage(role="user", content="503 one")], model="g")
     assert "503" in str(exc.value) and getattr(exc.value, "code", None) == 503
+
+
+def test_errored_cases_are_reported_and_fail_the_gate():
+    """Found live: a Groq 429 (daily limit) in the judge crashed the whole run and no report
+    was written. Errors are now per case: counted, listed, and gated (max 0)."""
+    from evaluation import metrics
+
+    rows = [{"kind": "in_corpus", "recall_at_5": 1.0, "mrr": 1.0, "outcome": "grounded", "citations": 1,
+             "citations_existing": 1, "citations_supported": 1, "faithfulness": 5, "latency_s": 1.0,
+             "cost_usd": 0.0, "tokens": 10},
+            {"id": "IN-02", "kind": "in_corpus", "error": "RateLimitError: 429 daily limit"}]
+    s = pipeline.summarize(rows)
+    assert s["cases.errored"] == 1 and s["cases"] == 2
+    assert s["retrieval.recall_at_5"] == 1.0  # scored cases still summarised
+    gates = json.loads((pipeline.ROOT / "thresholds.json").read_text())
+    for subset in ("ci", "full"):
+        assert metrics.check_thresholds(s, {"cases.errored": gates[subset]["cases.errored"]}) == \
+            ["cases.errored = 1 > max 0"]
+
+
+async def test_run_case_errors_do_not_abort_the_run():
+    async def boom(*a, **k):
+        raise RuntimeError("429 Too Many Requests")
+
+    row = await pipeline._safe_case(boom, {"id": "X", "kind": "in_corpus", "query": "q"})
+    assert row["error"].startswith("RuntimeError") and row["id"] == "X"

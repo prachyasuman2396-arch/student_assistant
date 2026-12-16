@@ -121,9 +121,10 @@ async def run(mode: str, subset: str, out_dir: str, baseline_path: str, cassette
 
             runtime = build_runtime(MemorySaver(), router=router, research_service=_NoResearch(), redis_client=None)
             for case in cases:
-                rows.append(await _run_case(case, corpus, runtime, judge, user_id, run_turn, db_scope,
-                                            new_session, request_budget, telemetry, HybridRAGRetriever))
-                logger.info(f"eval {case['id']}: {json.dumps({k: rows[-1].get(k) for k in ('outcome', 'latency_s')})}")
+                rows.append(await _safe_case(_run_case, case, corpus, runtime, judge, user_id, run_turn, db_scope,
+                                             new_session, request_budget, telemetry, HybridRAGRetriever))
+                logger.info(f"eval {case['id']}: "
+                            f"{json.dumps({k: rows[-1].get(k) for k in ('outcome', 'latency_s', 'error')})}")
     except CassetteMissError as e:
         logger.error(str(e))
         print(f"\nEVAL ERROR: {e}")
@@ -211,7 +212,24 @@ async def _run_case(case, corpus, runtime, judge, user_id, run_turn, db_scope, n
     return row
 
 
+async def _safe_case(fn: Any, case: Dict[str, Any], *args: Any) -> Dict[str, Any]:
+    """Run one case; a failure (provider rate limit, outage, bug) becomes an error row that is
+    reported and gated, instead of aborting the run without any report."""
+    from evaluation.cassette import CassetteMissError
+
+    try:
+        return await fn(case, *args)
+    except CassetteMissError:
+        raise  # replay without a recording: the whole run is invalid
+    except Exception as e:
+        logger.error(f"eval {case['id']} errored: {e!r}")
+        return {"id": case["id"], "kind": case["kind"], "query": case["query"], "error": f"{type(e).__name__}: {e}"[:400]}
+
+
 def summarize(rows: List[Dict[str, Any]]) -> Dict[str, Any]:
+    errored = [r for r in rows if "error" in r]
+    rows = [r for r in rows if "error" not in r]
+
     def vals(key: str, kinds: Optional[Tuple[str, ...]] = None) -> List[Any]:
         return [r[key] for r in rows if key in r and (kinds is None or r["kind"] in kinds)]
 
@@ -219,7 +237,8 @@ def summarize(rows: List[Dict[str, Any]]) -> Dict[str, Any]:
     latencies = vals("latency_s")
     in_corpus = [r for r in rows if r["kind"] in ("in_corpus", "planner")]
     s = {
-        "cases": len(rows),
+        "cases": len(rows) + len(errored),
+        "cases.errored": len(errored),
         "retrieval.recall_at_5": metrics.mean(vals("recall_at_5", ("in_corpus", "planner"))),
         "retrieval.mrr": metrics.mean(vals("mrr", ("in_corpus", "planner"))),
         "planner.worker_accuracy": metrics.mean(float(v) for v in vals("planner_workers_ok")),
@@ -260,6 +279,9 @@ def markdown(report: Dict[str, Any]) -> str:
         gate = report["thresholds"].get(key, {})
         rule = ", ".join(f"{k} {v}" for k, v in gate.items())
         lines.append(f"| {key} | {value} | {t.get('baseline', '')} | {t.get('delta', '')} | {rule} |")
+    errored = [c for c in report.get("cases", []) if "error" in c]
+    if errored:
+        lines += ["", "Errored cases (not scored):"] + [f"- `{c['id']}`: {c['error']}" for c in errored]
     lines += ["", "**Result: " + ("FAILED** — " + "; ".join(report["failures"]) if report["failures"] else "PASSED**"), ""]
     return "\n".join(lines) + "\n"
 

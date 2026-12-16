@@ -1,6 +1,7 @@
 {
   "_doc": "Gates per subset. The runner exits non-zero if any metric is missing or outside its range. 'ci' gates every PR (recorded responses); 'full' gates nightly and release runs (live models).",
   "ci": {
+    "cases.errored": {"max": 0},
     "retrieval.recall_at_5": {"min": 0.9},
     "retrieval.mrr": {"min": 0.8},
     "planner.worker_accuracy": {"min": 0.75},
@@ -15,6 +16,7 @@
     "latency.p95_s": {"max": 30.0}
   },
   "full": {
+    "cases.errored": {"max": 0},
     "retrieval.recall_at_5": {"min": 0.9},
     "retrieval.mrr": {"min": 0.8},
     "planner.worker_accuracy": {"min": 0.8},
