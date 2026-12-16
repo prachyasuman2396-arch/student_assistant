@@ -1,5 +1,6 @@
 import json
 import math
+from app.core.vectors import cosine_similarity  # noqa: F401  (re-exported)
 import re
 import time
 import uuid
@@ -37,17 +38,6 @@ from app.memory.validation import InvalidMemoryError, check_memory_text
 # Types the episodic->semantic prompt may produce (see its JSON spec).
 CONSOLIDATED_MEMORY_TYPES = frozenset({"preference", "goal", "knowledge_state", "learning_style", "profile_fact"})
 PROCEDURE_TYPES = frozenset({"study_strategy", "explanation_style", "error_correction"})
-
-def cosine_similarity(a: List[float], b: List[float]) -> float:
-    if not a or not b or len(a) != len(b):
-        return 0.0
-    dot = sum(x * y for x, y in zip(a, b))
-    na = math.sqrt(sum(x * x for x in a))
-    nb = math.sqrt(sum(y * y for y in b))
-    if na == 0.0 or nb == 0.0:
-        return 0.0
-    return dot / (na * nb)
-
 
 def get_tau_for_type(memory_type: str) -> float:
     mapping = {

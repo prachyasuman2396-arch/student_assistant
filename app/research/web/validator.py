@@ -9,7 +9,7 @@ from app.core.config import settings
 from app.core.observability import traceable
 from app.documents.embedder import BgeM3Embedder
 from app.rag.models import get_embedder
-from app.memory.consolidation.jobs import cosine_similarity
+from app.core.vectors import cosine_similarity
 from app.research.web.credibility import CredibilityScorer
 from app.research.web.extractor import extract_main_content
 from app.research.web.observability import WEB_METRICS, log_security_event
