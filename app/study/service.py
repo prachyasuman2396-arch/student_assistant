@@ -29,6 +29,8 @@ class QuizQuestionItem(BaseModel):
     correct_answer: str
     explanation: str
     difficulty: str = "medium"
+    id: Optional[str] = None  # QuizQuestion id, for answering
+    quiz_set_id: Optional[str] = None
 
 
 class FlashcardItem(BaseModel):
@@ -36,6 +38,7 @@ class FlashcardItem(BaseModel):
     answer: str
     topic: str
     difficulty: str = "medium"
+    id: Optional[str] = None  # Flashcard id, for reviews
 
 
 class VivaQuestionItem(BaseModel):
@@ -106,7 +109,23 @@ class StudyService:
                 difficulty=q.difficulty,
             )
 
+        if quiz_questions:
+            saved = await self.save_quiz(user_id, topic, difficulty, [q.model_dump() for q in quiz_questions])
+            for q, qid in zip(quiz_questions, saved["question_ids"]):
+                q.id, q.quiz_set_id = qid, saved["quiz_set_id"]
         return quiz_questions
+
+    async def save_quiz(self, user_id: str, topic: str, difficulty: str, items: List[Dict[str, Any]]) -> Dict[str, Any]:
+        """Save generated MCQs so the student can answer them (quiz set + questions)."""
+        from app.study.practice import save_quiz_set
+
+        return await save_quiz_set(self.session, user_id, topic, difficulty, items)
+
+    async def save_flashcard_set(self, user_id: str, topic: str, items: List[Dict[str, Any]]) -> List[str]:
+        """Save generated flashcards so the student can review them."""
+        from app.study.practice import save_flashcards
+
+        return await save_flashcards(self.session, user_id, topic, items)
 
     async def generate_flashcards(
         self,
@@ -162,6 +181,10 @@ class StudyService:
                 difficulty=fc.difficulty,
             )
 
+        if flashcards:
+            ids = await self.save_flashcard_set(user_id, topic, [f.model_dump() for f in flashcards])
+            for f, fid in zip(flashcards, ids):
+                f.id = fid
         return flashcards
 
     async def generate_viva_questions(

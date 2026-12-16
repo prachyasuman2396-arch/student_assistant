@@ -93,19 +93,22 @@ class MCQWorker(BaseWorker):
                 try:
                     svc = self.study_service_factory()
                     for it in items:
-                        if hasattr(svc, "repo") and hasattr(svc.repo, "create_card"):
-                            await svc.repo.create_card(
-                                user_id=user_id,
-                                topic=query[:100],
-                                card_type="mcq",
-                                question=it.get("question", ""),
-                                answer=it.get("correct_answer", ""),
-                                explanation=it.get("explanation", ""),
-                                options=it.get("options", []),
-                                difficulty=it.get("difficulty", "medium"),
-                            )
+                        await svc.repo.create_card(
+                            user_id=user_id,
+                            topic=query[:100],
+                            card_type="mcq",
+                            question=it.get("question", ""),
+                            answer=it.get("correct_answer", ""),
+                            explanation=it.get("explanation", ""),
+                            options=it.get("options", []),
+                            difficulty=it.get("difficulty", "medium"),
+                        )
+                    # Also as an answerable quiz (attempts and grading: /study/quizzes/{id}/attempts).
+                    saved = await svc.save_quiz(user_id, query[:100], items[0].get("difficulty", "medium") if items else "medium", items)
+                    for it, qid in zip(items, saved["question_ids"]):
+                        it["id"], it["quiz_set_id"] = qid, saved["quiz_set_id"]
                 except Exception as pe:
-                    logger.warning(f"Could not persist MCQs in MCQWorker: {pe}")
+                    logger.error(f"Could not persist MCQs in MCQWorker: {pe!r}")
 
             return TaskResult(
                 task_id=task.task_id,

@@ -14,6 +14,9 @@ from app.documents.embedder import BgeM3Embedder
 from app.rag.models import get_embedder
 
 
+STYLE_TYPES = ("preference", "learning_style")
+
+
 class MemoryContext(BaseModel):
     semantic_memories: List[Dict[str, Any]] = Field(default_factory=list)
     episodic_memories: List[Dict[str, Any]] = Field(default_factory=list)
@@ -26,9 +29,27 @@ class NormalizedMemoryRetriever:
     using BAAI/bge-m3 cosine similarity (top-k=5 each), boosted by recall_count & recency.
     """
 
-    def __init__(self, session: AsyncSession, embedder: Optional[BgeM3Embedder] = None):
+    def __init__(self, session: AsyncSession, embedder: Optional[BgeM3Embedder] = None, reranker: Any = None):
         self.session = session
         self.embedder = embedder or get_embedder()
+        self._reranker = reranker
+
+    @property
+    def reranker(self) -> Any:
+        if self._reranker is None:
+            from app.rag.models import get_reranker
+
+            self._reranker = get_reranker()
+        return self._reranker
+
+    async def _relevance(self, query: str, texts: List[str], cosines: List[float]) -> List[float]:
+        """Cross-encoder relevance (bge-reranker), which separates related from unrelated
+        memories where dense cosine does not; the lexical test backend falls back to cosine."""
+        if self.reranker.backend != "model":
+            return cosines
+        from app.rag.models import run_model
+
+        return await run_model(self.reranker.score, query, texts)
 
     @traceable(name="memory:normalized_retrieve", run_type="retriever")
     async def retrieve(
@@ -55,23 +76,33 @@ class NormalizedMemoryRetriever:
                 SemanticMemoryEmbedding.embedding_model == self.embedder.model_id,
             ))
             .order_by(sem_dist.asc())
-            .limit(top_k * 2)
+            .limit(top_k * 4)
         )
 
         semantic_out: List[Dict[str, Any]] = []
         sem_rows = (await self.session.execute(sem_stmt)).all()
-        scored_sem = []
-        for mem, dist in sem_rows:
-            cos_sim = max(0.0, 1.0 - float(dist if dist is not None else 1.0))
-            if cos_sim < settings.MEMORY_MIN_SIMILARITY:
-                continue  # unrelated memories are neither returned nor counted as recalled
-            recall_boost = min(0.15, (mem.recall_count or 0) * 0.02)
-            scored_sem.append((cos_sim + recall_boost, mem))
-        scored_sem.sort(key=lambda x: x[0], reverse=True)
-        for sc, mem in scored_sem[:top_k]:
-            # Only memories actually used count as recalled (recall protects from decay).
-            mem.recall_count += 1
-            mem.last_recalled_at = now
+        style = [m for m, _ in sem_rows if m.memory_type in STYLE_TYPES]
+        topical = [(m, max(0.0, 1.0 - float(d if d is not None else 1.0)))
+                   for m, d in sem_rows if m.memory_type not in STYLE_TYPES]
+
+        # Style memories (how the student likes to learn) apply to every answer. They are not
+        # counted as recalled, so they still fade unless the student restates them.
+        style.sort(key=lambda m: m.confidence, reverse=True)
+        picked: List[tuple] = [(m, None) for m in style[:3]]
+
+        # Topical memories (goals, knowledge state, facts) only when relevant to this query.
+        if topical:
+            gate = settings.MEMORY_RERANK_MIN_SCORE if self.reranker.backend == "model" else settings.MEMORY_MIN_SIMILARITY
+            scores = await self._relevance(query, [m.content_summary for m, _ in topical], [c for _, c in topical])
+            relevant = sorted(((s, m) for (m, _), s in zip(topical, scores) if s >= gate),
+                              key=lambda x: x[0], reverse=True)[:top_k]
+            for score, mem in relevant:
+                # Only memories actually used count as recalled (recall protects from decay).
+                mem.recall_count += 1
+                mem.last_recalled_at = now
+                picked.append((mem, score))
+
+        for mem, score in picked:
             semantic_out.append({
                 "id": mem.id,
                 "memory_type": mem.memory_type,
@@ -79,7 +110,7 @@ class NormalizedMemoryRetriever:
                 "content_summary": mem.content_summary,
                 "confidence": mem.confidence,
                 "recall_count": mem.recall_count,
-                "score": round(sc, 4),
+                "score": None if score is None else round(float(score), 4),
             })
 
         # 2. Past learning events similar to the query (quiz attempts, sessions, reviews).

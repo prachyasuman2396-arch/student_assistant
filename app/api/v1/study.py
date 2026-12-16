@@ -1,6 +1,6 @@
 from typing import List, Optional, Dict, Any
 from datetime import datetime
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
 from sqlalchemy.ext.asyncio import AsyncSession
 from app.db.session import get_db
@@ -197,3 +197,72 @@ async def list_study_cards(
         )
         for c in cards
     ]
+
+
+# --------------------------------------------------------------------------------------------
+# Practice: answering quizzes and reviewing flashcards (writes attempts, responses, reviews and
+# the "quiz_completed" memory event). Generating questions alone never counts as completion.
+# --------------------------------------------------------------------------------------------
+class QuizAnswer(BaseModel):
+    question_id: str
+    selected_option: str
+    time_spent_ms: int = 0
+
+
+class SubmitAttemptRequest(BaseModel):
+    answers: List[QuizAnswer]
+
+
+class FlashcardReviewRequest(BaseModel):
+    rating: str  # again | hard | good | easy
+
+
+async def _practice(call):
+    from app.study.practice import PracticeError
+
+    try:
+        return await call
+    except PracticeError as e:
+        raise HTTPException(status_code=e.status, detail=e.detail)
+
+
+@router.post("/quizzes/{quiz_set_id}/attempts")
+async def start_quiz_attempt(
+    quiz_set_id: str,
+    current_user: User = Depends(get_current_user),
+    session: AsyncSession = Depends(get_db),
+):
+    """Start answering a generated quiz. Returns the questions without the answers."""
+    from app.study.practice import start_attempt
+
+    return await _practice(start_attempt(session, current_user.id, quiz_set_id))
+
+
+@router.post("/attempts/{attempt_id}/submit")
+async def submit_quiz_attempt(
+    attempt_id: str,
+    req: SubmitAttemptRequest,
+    current_user: User = Depends(get_current_user),
+    session: AsyncSession = Depends(get_db),
+):
+    """Grade the answers once; records the attempt and a "quiz_completed" learning event."""
+    from app.rag.models import get_embedder
+    from app.study.practice import submit_attempt
+
+    answers = {a.question_id: a.selected_option for a in req.answers}
+    times = {a.question_id: a.time_spent_ms for a in req.answers}
+    return await _practice(submit_attempt(session, current_user.id, attempt_id, answers, times, embedder=get_embedder()))
+
+
+@router.post("/flashcards/{flashcard_id}/reviews")
+async def review_flashcard(
+    flashcard_id: str,
+    req: FlashcardReviewRequest,
+    current_user: User = Depends(get_current_user),
+    session: AsyncSession = Depends(get_db),
+):
+    """Record a flashcard review (again/hard/good/easy) and schedule the next one."""
+    from app.study.practice import review_flashcard as review
+
+    return await _practice(review(session, current_user.id, flashcard_id, req.rating))
+

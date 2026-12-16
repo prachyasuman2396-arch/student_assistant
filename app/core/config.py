@@ -244,6 +244,10 @@ class Settings(BaseSettings):
     CELERY_BEAT_SCHEDULE_PATH: str = "app/memory/consolidation/beat_schedule.py"
     # Cosine similarity a memory needs to be used for a query (and counted as recalled).
     MEMORY_MIN_SIMILARITY: float = 0.3
+    # bge-reranker score a goal/fact memory needs to be used for a query. Dense cosine does not
+    # separate related from unrelated memories (0.38-0.68 vs 0.31-0.48 measured); the reranker
+    # does (>= 0.0014 vs <= 0.0002). Recalibrate if the reranker model changes.
+    MEMORY_RERANK_MIN_SCORE: float = 0.0005
     # Retention: raw episodic events and archived (forgotten) memories are deleted after this.
     EPISODIC_EVENT_RETENTION_DAYS: int = 365
     MEMORY_ARCHIVE_RETENTION_DAYS: int = 730

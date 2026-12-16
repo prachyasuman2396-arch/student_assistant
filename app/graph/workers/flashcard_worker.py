@@ -86,17 +86,19 @@ class FlashcardWorker(BaseWorker):
                 try:
                     svc = self.study_service_factory()
                     for it in items:
-                        if hasattr(svc, "repo") and hasattr(svc.repo, "create_card"):
-                            await svc.repo.create_card(
-                                user_id=user_id,
-                                topic=query[:100],
-                                card_type="flashcard",
-                                question=it.get("question", ""),
-                                answer=it.get("answer", ""),
-                                difficulty=it.get("difficulty", "medium"),
-                            )
+                        await svc.repo.create_card(
+                            user_id=user_id,
+                            topic=query[:100],
+                            card_type="flashcard",
+                            question=it.get("question", ""),
+                            answer=it.get("answer", ""),
+                            difficulty=it.get("difficulty", "medium"),
+                        )
+                    # Also as reviewable flashcards (/study/flashcards/{id}/reviews).
+                    for it, fid in zip(items, await svc.save_flashcard_set(user_id, query[:100], items)):
+                        it["id"] = fid
                 except Exception as pe:
-                    logger.warning(f"Could not persist flashcards in FlashcardWorker: {pe}")
+                    logger.error(f"Could not persist flashcards in FlashcardWorker: {pe!r}")
 
             return TaskResult(
                 task_id=task.task_id,
