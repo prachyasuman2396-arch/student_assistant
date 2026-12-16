@@ -1,6 +1,6 @@
 import re
+from sqlalchemy.ext.asyncio import AsyncSession
 from typing import Dict, Any, List, Optional
-from collections import deque
 from app.mcp.schemas import MCPAuditLog
 from app.core.logging import logger
 
@@ -22,8 +22,6 @@ DEFAULT_ALLOWED_TOOLS = {
     "get_conversation_context",
 }
 
-# In-memory circular buffer for tool audit logs (last 1000 executions)
-_GLOBAL_AUDIT_LOGS = deque(maxlen=1000)
 
 
 class MCPSecurityValidator:
@@ -71,8 +69,9 @@ class MCPSecurityValidator:
         return redacted
 
     @classmethod
-    def record_audit(
+    async def record_audit(
         cls,
+        session: AsyncSession,
         tool_name: str,
         user_id: str,
         arguments: Dict[str, Any],
@@ -80,25 +79,33 @@ class MCPSecurityValidator:
         latency_ms: float,
         error: Optional[str] = None,
     ) -> MCPAuditLog:
-        """Log tool execution to structured audit memory."""
+        """Write the audit row to the database. A failed tool call's transaction is rolled
+        back first, so the audit row is never lost with it (nor commits its partial work)."""
+        from app.core.request_context import get_request_id
+        from app.db.models.mcp_audit import MCPAuditRecord
+
         redacted = cls.redact_arguments(arguments)
-        entry = MCPAuditLog(
-            tool_name=tool_name,
-            user_id=user_id,
-            arguments_redacted=redacted,
-            success=success,
-            error=error,
-            latency_ms=round(latency_ms, 2),
-        )
-        _GLOBAL_AUDIT_LOGS.append(entry)
-        logger.info(
-            f"MCP Audit: user={user_id} tool={tool_name} success={success} latency={latency_ms:.2f}ms"
-        )
+        entry = MCPAuditLog(tool_name=tool_name, user_id=user_id, arguments_redacted=redacted,
+                            success=success, error=error, latency_ms=round(latency_ms, 2))
+        if not success:
+            await session.rollback()
+        session.add(MCPAuditRecord(tool_name=tool_name[:128], user_id=user_id, arguments_redacted=redacted,
+                                   success=success, error=(error or None) and error[:2000],
+                                   latency_ms=entry.latency_ms, request_id=get_request_id() or None))
+        await session.commit()
+        logger.info(f"MCP Audit: user={user_id} tool={tool_name} success={success} latency={latency_ms:.2f}ms")
         return entry
 
     @staticmethod
-    def get_audit_logs(user_id: Optional[str] = None, limit: int = 50) -> List[MCPAuditLog]:
-        logs = list(_GLOBAL_AUDIT_LOGS)
-        if user_id:
-            logs = [l for l in logs if l.user_id == user_id]
-        return logs[-limit:]
+    async def get_audit_logs(session: AsyncSession, user_id: str, limit: int = 50) -> List[MCPAuditLog]:
+        from sqlalchemy import select
+
+        from app.db.models.mcp_audit import MCPAuditRecord
+
+        rows = (await session.execute(
+            select(MCPAuditRecord).where(MCPAuditRecord.user_id == user_id)
+            .order_by(MCPAuditRecord.created_at.desc()).limit(limit)
+        )).scalars().all()
+        return [MCPAuditLog(tool_name=r.tool_name, user_id=r.user_id, arguments_redacted=r.arguments_redacted,
+                            success=r.success, error=r.error, latency_ms=r.latency_ms,
+                            timestamp=r.created_at.isoformat()) for r in rows]

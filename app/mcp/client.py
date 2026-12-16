@@ -52,7 +52,8 @@ class MCPClientManager:
         if not MCPSecurityValidator.is_tool_allowed(tool_name):
             err_msg = f"Security Policy Violation: Tool '{tool_name}' is not allowed or unauthorized."
             logger.warning(err_msg)
-            MCPSecurityValidator.record_audit(
+            await MCPSecurityValidator.record_audit(
+                session,
                 tool_name=tool_name,
                 user_id=user_id,
                 arguments=request.arguments,
@@ -71,6 +72,10 @@ class MCPClientManager:
         schema = self.registry.get_tool(tool_name)
         if not schema:
             err_msg = f"Tool not found: '{tool_name}'"
+            await MCPSecurityValidator.record_audit(
+                session, tool_name=tool_name, user_id=user_id, arguments=request.arguments,
+                success=False, latency_ms=0.0, error=err_msg,
+            )
             return MCPToolResult(
                 tool_name=tool_name,
                 success=False,
@@ -89,7 +94,8 @@ class MCPClientManager:
             )
             latency_ms = (time.perf_counter() - start_time) * 1000.0
 
-            MCPSecurityValidator.record_audit(
+            await MCPSecurityValidator.record_audit(
+                session,
                 tool_name=tool_name,
                 user_id=user_id,
                 arguments=request.arguments,
@@ -109,7 +115,8 @@ class MCPClientManager:
             error_str = str(e)
             logger.error(f"MCP tool '{tool_name}' failed: {error_str}", exc_info=True)
 
-            MCPSecurityValidator.record_audit(
+            await MCPSecurityValidator.record_audit(
+                session,
                 tool_name=tool_name,
                 user_id=user_id,
                 arguments=request.arguments,

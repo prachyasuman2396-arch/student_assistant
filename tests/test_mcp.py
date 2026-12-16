@@ -1,5 +1,5 @@
 import pytest
-from unittest.mock import AsyncMock, patch
+from unittest.mock import AsyncMock, MagicMock, patch
 from app.mcp.schemas import (
     MCPToolCategory,
     MCPToolCallRequest,
@@ -69,6 +69,7 @@ async def test_mcp_tool_execution_allowed():
 async def test_mcp_tool_execution_unauthorized():
     client = MCPClientManager()
     mock_session = AsyncMock()
+    mock_session.add = MagicMock()
 
     req = MCPToolCallRequest(
         tool_name="arbitrary_unauthorized_tool",
@@ -79,6 +80,37 @@ async def test_mcp_tool_execution_unauthorized():
     assert res.success is False
     assert "Security Policy Violation" in res.error
 
-    # Verify audit recorded the rejection
-    logs = MCPSecurityValidator.get_audit_logs(user_id="student-1")
-    assert any(l.tool_name == "arbitrary_unauthorized_tool" and not l.success for l in logs)
+    # The rejection is audited in the database (durable, shared by all workers).
+    rows = [c.args[0] for c in mock_session.add.call_args_list]
+    assert [type(r).__name__ for r in rows] == ["MCPAuditRecord"]
+    assert rows[0].tool_name == "arbitrary_unauthorized_tool" and rows[0].success is False
+    assert rows[0].user_id == "student-1"
+    mock_session.commit.assert_awaited()
+
+
+async def test_failed_tool_rolls_back_then_audits_with_redacted_arguments():
+    from unittest.mock import patch
+
+    client = MCPClientManager()
+    session = AsyncMock()
+    session.add = MagicMock()
+    tool = next(t.name for t in client.discover_tools())
+    with patch.object(client.registry, "execute_tool", AsyncMock(side_effect=RuntimeError("db exploded"))), \
+         patch("app.mcp.security.MCPSecurityValidator.is_tool_allowed", return_value=True):
+        res = await client.invoke_tool(MCPToolCallRequest(tool_name=tool, arguments={"api_key": "sk-123", "q": "x"}),
+                                       user_id="student-2", session=session)
+    assert res.success is False
+    session.rollback.assert_awaited()  # the failed tool's transaction is not committed with the audit row
+    row = session.add.call_args.args[0]
+    assert row.arguments_redacted == {"api_key": "******", "q": "x"} and row.error == "db exploded"
+
+
+async def test_unknown_tool_is_audited_too():
+    client = MCPClientManager()
+    session = AsyncMock()
+    session.add = MagicMock()
+    with __import__("unittest.mock").mock.patch("app.mcp.security.MCPSecurityValidator.is_tool_allowed", return_value=True):
+        res = await client.invoke_tool(MCPToolCallRequest(tool_name="no_such_tool", arguments={}),
+                                       user_id="student-3", session=session)
+    assert res.success is False
+    assert session.add.call_args.args[0].tool_name == "no_such_tool"

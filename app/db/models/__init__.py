@@ -1,5 +1,6 @@
 from app.db.base import Base
 from app.db.models.user import User
+from app.db.models.mcp_audit import MCPAuditRecord
 from app.db.models.conversation import Conversation
 from app.db.models.message import Message, MessageCitation
 from app.db.models.document import Document, DocumentPage, DocumentTag, DocumentTagMap
@@ -36,6 +37,7 @@ from app.db.models.memory import (
 )
 
 __all__ = [
+    "MCPAuditRecord",
     "Base",
     "User",
     "Conversation",

@@ -56,8 +56,9 @@ async def execute_mcp_tool(
 async def get_mcp_audit_logs(
     limit: int = Query(50, ge=1, le=100),
     current_user: User = Depends(get_current_user),
+    session: AsyncSession = Depends(get_db),
 ):
     """
     Retrieve security audit logs for MCP tool executions for the current user.
     """
-    return MCPSecurityValidator.get_audit_logs(user_id=current_user.id, limit=limit)
+    return await MCPSecurityValidator.get_audit_logs(session, user_id=current_user.id, limit=limit)
