@@ -4,7 +4,6 @@ import React, { useRef, useEffect, useState } from "react";
 import { AlertTriangle, Search, X, LogIn, RefreshCw } from "lucide-react";
 import { ChatMessage, StudyDocument } from "@/services/api";
 import { PresumLogo } from "@/components/visual/PresumLogo";
-import { SuggestedPrompts } from "@/components/chat/SuggestedPrompts";
 import { ChatComposer } from "@/components/chat/ChatComposer";
 import { UserMessage } from "@/components/chat/UserMessage";
 import { AssistantMessage } from "@/components/chat/AssistantMessage";
@@ -166,11 +165,6 @@ export function ChatView({
             <p className="text-xs sm:text-sm text-[#94A3B8] max-w-lg leading-relaxed">
               Dual-LLM reasoning with grounded textbook RAG, biomedical literature search, and real-time response telemetry.
             </p>
-
-            <SuggestedPrompts
-              variant="cards"
-              onSelectPrompt={(promptText) => onComposerTextChange(promptText)}
-            />
           </div>
         ) : (
           <div className="w-full max-w-3xl flex flex-col pt-1 pb-4">

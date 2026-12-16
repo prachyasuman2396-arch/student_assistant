@@ -2,7 +2,6 @@
 
 import React, { useRef, useState, useEffect } from "react";
 import { ArrowUp, Paperclip, Mic, MicOff, Square, X } from "lucide-react";
-import { SuggestedPrompts } from "./SuggestedPrompts";
 
 interface ChatComposerProps {
   onSendMessage: (text: string, documentId?: string) => void;
@@ -130,16 +129,6 @@ export function ChatComposer({
 
   return (
     <div className="w-full max-w-3xl mx-auto px-4 pb-3 md:pb-5 pt-2">
-      {/* Horizontal Quick-Prompt Suggestion Pills */}
-      <SuggestedPrompts
-        variant="pills"
-        onSelectPrompt={(prompt) => {
-          if (!onTextChange) setInternalInput(prompt);
-          onTextChange?.(prompt);
-          textareaRef.current?.focus();
-        }}
-      />
-
       {/* Attached Document / Upload Error Chips */}
       {attachedDoc && (
         <div className="flex items-center gap-2 mb-2 px-3 py-1.5 rounded-full bg-[#0F1E3D] border border-[#2563EB]/60 text-xs text-[#F8FAFC] w-fit">

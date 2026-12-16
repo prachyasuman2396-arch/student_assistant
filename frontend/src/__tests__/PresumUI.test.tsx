@@ -111,7 +111,7 @@ def binary_search(nums, target):
     expect(onRegenerate).toHaveBeenCalledTimes(1);
   });
 
-  it("renders horizontal quick-prompt pills and glowing emerald input bar in ChatComposer", () => {
+  it("renders a plain question box (no suggestion chips) in ChatComposer", () => {
     const onSendMessage = vi.fn();
 
     render(
@@ -121,20 +121,14 @@ def binary_search(nums, target):
       />
     );
 
-    const pillsRow = screen.getByTestId("prompt-pills-row");
-    expect(pillsRow).toBeInTheDocument();
+    // No suggestion chips or cards: the student just types a question.
+    expect(screen.queryByTestId("prompt-pills-row")).not.toBeInTheDocument();
+    expect(screen.queryByText("Explain a concept")).not.toBeInTheDocument();
 
     const input = screen.getByPlaceholderText("Ask Presum anything...");
-    expect(input).toBeInTheDocument();
-
-    fireEvent.click(screen.getByText("Explain a concept"));
-    expect((input as HTMLTextAreaElement).value).toContain("cellular respiration");
-
+    fireEvent.change(input, { target: { value: "Why does pulpitis pain linger after cold?" } });
     fireEvent.click(screen.getByRole("button", { name: "Send message" }));
-    expect(onSendMessage).toHaveBeenCalledWith(
-      expect.stringContaining("cellular respiration"),
-      undefined
-    );
+    expect(onSendMessage).toHaveBeenCalledWith("Why does pulpitis pain linger after cold?", undefined);
   });
 
   it("renders MobileBottomNav with Home, Chat, History, and Profile actions", () => {
