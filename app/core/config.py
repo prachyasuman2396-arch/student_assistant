@@ -162,14 +162,16 @@ class Settings(BaseSettings):
 
     # Groq Settings
     GROQ_API_KEY: str = ""
-    GROQ_MODEL: str = "qwen/qwen3.8-27b"
-    GROQ_FAST_MODEL: str = "qwen/qwen3.8-27b"
+    # Checked against the providers' model lists at startup (app/llm/catalog.py). Defaults are
+    # production (non-preview) models as of 2026-12; Groq retired llama-3.x on free/dev tiers.
+    GROQ_MODEL: str = "openai/gpt-oss-120b"
+    GROQ_FAST_MODEL: str = "openai/gpt-oss-20b"
     GROQ_MAX_RETRIES: int = 3
     GROQ_TIMEOUT_SECONDS: float = 30.0
 
     # Gemini Settings
     GEMINI_API_KEY: str = ""
-    GEMINI_MODEL: str = "gemini-3.5-flash"
+    GEMINI_MODEL: str = "gemini-3.8-flash"
     GEMINI_FLASH_MODEL: str = "gemini-3.5-flash-lite"
     GEMINI_MAX_RETRIES: int = 3
     GEMINI_TIMEOUT_SECONDS: float = 60.0
@@ -203,7 +205,7 @@ class Settings(BaseSettings):
     RRF_K: int = 60
     RRF_FUSED_TOPK: int = 20
     FINAL_TOPK: int = 5
-    GEMINI_VISION_MODEL: str = "gemini-1.5-pro"
+    GEMINI_VISION_MODEL: str = "gemini-3.8-flash"  # gemini-1.5-pro is no longer offered
     GEMINI_VISION_MAX_RETRIES: int = 2
     TABLE_EXTRACTOR: str = "docling"  # docling | marker | unstructured
 

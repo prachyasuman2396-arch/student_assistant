@@ -72,8 +72,9 @@ Student Query + Context
 
 ### Key Pillars
 1. **Intelligent Dual-LLM Router:**
-   - **Groq (`llama-3.3-70b-versatile`, `llama-3.1-8b-instant`):** Ultra-fast definitions, query classification, lightweight MCQ/flashcard generation, and conversational follow-ups.
-   - **Google Gemini (`gemini-1.5-pro`, `gemini-1.5-flash`):** High-context multi-paper research synthesis, complex biological reasoning, and multimodal dental imagery.
+   - **Groq (`openai/gpt-oss-120b`, fast tier `openai/gpt-oss-20b`):** Ultra-fast definitions, query classification, lightweight MCQ/flashcard generation, and conversational follow-ups.
+   - **Google Gemini (`gemini-3.8-flash`, fast tier `gemini-3.5-flash-lite`; vision extraction `gemini-3.8-flash`):** High-context multi-paper research synthesis, complex biological reasoning, and multimodal dental imagery.
+   - Model IDs are settings (`GROQ_MODEL`, `GROQ_FAST_MODEL`, `GEMINI_MODEL`, `GEMINI_FLASH_MODEL`, `GEMINI_VISION_MODEL`). At startup they are checked against each provider's model list when an API key is set; in production a missing model stops startup.
    - **Bounded Fallback & Retries:** Exponential backoff for rate limits (`429`) and transient errors, graceful cross-provider fallback.
 2. **PostgreSQL & pgvector Vector Storage:**
    - Cosine distance similarity search (`<=>`) on uploaded PDF chunks.

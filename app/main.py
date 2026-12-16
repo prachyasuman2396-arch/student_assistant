@@ -8,6 +8,7 @@ from app.core.request_context import RequestIdMiddleware
 from app.core.observability import configure_observability
 from app.api.v1 import api_v1_router, health_router
 from app.graph.runtime import graph_runtime
+from app.llm.catalog import check_models_at_startup
 from app.rag.models import warm_up_models
 
 
@@ -21,6 +22,8 @@ async def lifespan(app: FastAPI):
     # compose service runs before the API starts. Nothing here changes the schema.
     # Embedding and reranker models load once per process (raises in production on failure).
     await warm_up_models()
+    # Configured LLM model IDs must exist at the providers (production: refuse to start).
+    await check_models_at_startup()
     # Router, workers, graph and the pooled checkpointer are built once per process.
     async with graph_runtime() as runtime:
         app.state.graph_runtime = runtime
