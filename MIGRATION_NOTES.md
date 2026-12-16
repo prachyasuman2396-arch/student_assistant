@@ -5,14 +5,24 @@
 - `evaluation/run_eval.py --dataset ...` and its keyword datasets are gone (the offline mode was
   tautological: every score was 1.0). Use `make eval` / `eval-record` / `eval-live`; see
   `evaluation/README.md`.
-- **Before the PR eval gate can pass, record the CI cassette once**: with `GROQ_API_KEY` (and
-  optionally `GEMINI_API_KEY`) set and dev services running, `make eval-record`, review and
-  commit `evaluation/cassettes/ci.json` and `ci.meta.json`, then copy the run's `summary` into
-  `evaluation/baseline.json`. Until then the "Eval gate" job fails with "No cassette".
+- The CI cassette (`evaluation/cassettes/ci.json`) is recorded from live models and committed.
+  **Re-record it (`make eval-record`, needs `GROQ_API_KEY`) whenever prompts, the planner or
+  workers change**: the PR gate fails on any prompt it has no recording for.
 - Nightly/release eval needs repository secrets `GROQ_API_KEY` (and `GEMINI_API_KEY`), and the
   optional repository variable `LLM_PRICING_JSON` for cost.
 - `chat_answers_total{outcome}` was wrong before this release: answers without citations were all
   counted as `failed` (fixed). Dashboards built on it should be rebased.
+
+### Behaviour changes from the first live evaluation runs
+- Groq `gpt-oss` calls send `reasoning_effort` (`GROQ_REASONING_EFFORT`, low) and get
+  `GROQ_REASONING_TOKEN_HEADROOM` (1024) extra completion tokens; real JSON schemas are sent as Groq
+  structured outputs.
+- Every LLM call (and stream chunk) is bounded by the provider timeout in the router and falls back
+  on timeout; `GEMINI_TIMEOUT_SECONDS` default is now 30 (was 60, and was never applied).
+- The planner is told which documents the student has; the fallback plan retrieves when they have any.
+- Citations written as `【file, p.N】` are normalised to `[file, p.N]` and grounding-checked.
+- "Make N MCQs/flashcards from my notes": exactly the requested count, only facts from the notes, and
+  no extra synthesized explanation.
 
 ## Production deployment and operations (Phase 7)
 

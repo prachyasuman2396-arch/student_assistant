@@ -174,9 +174,8 @@ Each entry names where it was found and which phase should own it.
 
 ## Found in Phase 8
 
-- **The CI cassette and baseline are not recorded yet** (no API keys on the development machine).
-  Until `make eval-record` runs with a key, the PR eval gate fails. Owner: **whoever holds the
-  provider keys**; then commit `evaluation/cassettes/ci.*` and `evaluation/baseline.json`.
+- ~~CI cassette and baseline not recorded~~: recorded from live models on 2026-12-16 (commit
+  "eval: record the CI cassette"). Re-record whenever prompts, planner or workers change.
 - **Thresholds are initial guesses**, not calibrated against live runs. After the first nightly
   runs, set them from observed distributions (and keep the injection gate at 1.0).
   Owner: **eval owner**.
@@ -187,4 +186,12 @@ Each entry names where it was found and which phase should own it.
   fixtures for PubMed and web search to include them. Owner: **eval owner**.
 - **The judge is a single model** (`EVAL_JUDGE_MODEL`); check its agreement with a few human
   grades before trusting small score changes. Owner: **eval owner**.
+
+
+- **Gemini availability**: during the recordings gemini-3.8-flash returned 503 "high demand" for
+  long stretches; calls now time out at 30 s and fall back to Groq, and the breaker then skips
+  Gemini, but the first degraded calls still cost ~30 s each. Consider a shorter first-attempt
+  timeout or hedged requests for interactive chat. Owner: **deployment sizing / provider choice**.
+- **Two unit tests flaked once under load** (not reproduced in five reruns); the timing-bounded
+  concurrency tests assert elapsed-time limits. Make them assert ordering instead. Owner: **Phase 9**.
 
