@@ -203,7 +203,9 @@ class ResultAggregator:
             provider, model = out.get("provider"), out.get("model")
             if explanations[0].task_id != final_writer_task_id:
                 emit({"type": "token", "token": body, "provider": provider, "model": model})
-        elif explanations or evidence:
+        elif explanations or (evidence and not study_texts):
+            # Evidence with only study items (e.g. "make 3 MCQs from my notes"): the items are the
+            # answer; synthesizing an explanation as well duplicated them (seen live).
             body, provider, model = await self._synthesize(original_query, explanations, evidence)
         if provider is None:
             for res in completed:  # e.g. a study-only turn: report who wrote the items

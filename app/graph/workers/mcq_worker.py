@@ -14,6 +14,12 @@ from app.prompts.study import QUIZ_GENERATION_PROMPT
 from app.core.logging import logger
 
 
+def _count_in(query: str) -> Optional[int]:
+    """'Make 3 MCQs' -> 3 (the planner does not always pass a count)."""
+    m = re.search(r"\b(\d{1,2})\s+(?:mcqs?|multiple[- ]choice|questions?)\b", query, re.IGNORECASE)
+    return int(m.group(1)) if m else None
+
+
 class MCQWorker(BaseWorker):
     """
     Specialized worker for generating structured examination MCQs with
@@ -32,7 +38,7 @@ class MCQWorker(BaseWorker):
         start_time = time.perf_counter()
         query = task.input_mapping.get("query") or context.get("query") or task.description
         upstream_results = context.get("upstream_results", {})
-        num_questions = limits.mcq_count(task.input_mapping.get("count"))
+        num_questions = limits.mcq_count(task.input_mapping.get("count") or _count_in(query))
         user_id = context.get("user_id", "")
 
         # Incorporate upstream synthesized evidence if present
@@ -46,7 +52,9 @@ class MCQWorker(BaseWorker):
 
         prompt_text = (
             f"Generate {num_questions} high-yield examination MCQs based on the following topic/material: '{query}'.\n"
-            + (f"\nReference Material:\n{source_context}\n" if source_context else "")
+            + (f"\nReference Material:\n{source_context}\n"
+               "\nUse only facts stated in the reference material for questions, answers and explanations; "
+               "do not add facts from elsewhere.\n" if source_context else "")
         )
 
         messages = [

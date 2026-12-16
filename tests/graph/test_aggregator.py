@@ -123,3 +123,13 @@ def test_fullwidth_bracket_citations_are_checked_too():
     checked, removed = check_grounding(answer, documents=[CHUNK])
     assert "[Ingle Endodontics, p.45]" in checked and "Cohen" not in checked and removed == 1
     assert "【" not in checked
+
+
+async def test_study_item_requests_are_not_padded_with_a_synthesized_explanation():
+    """Found live: 'Make 3 MCQs from my notes' (plan rag + mcq) got an aggregator-written MCQ table
+    AND the worker's questions. Study items are the answer; nothing is synthesized."""
+    router = _router("Synthesized MCQ table.")
+    mcq = TaskResult(task_id="T2", worker="mcq", status=TaskStatus.COMPLETED,
+                     output={"items": [{"question": "Q1"}], "text": "### Practice MCQs\n**Q1**"})
+    out = await ResultAggregator(router=router).aggregate([_rag(), mcq])
+    assert router.calls == [] and out["final_answer"].startswith("### Practice MCQs")

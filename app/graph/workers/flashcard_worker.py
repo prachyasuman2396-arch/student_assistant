@@ -14,6 +14,12 @@ from app.prompts.study import FLASHCARD_GENERATION_PROMPT
 from app.core.logging import logger
 
 
+def _count_in(query: str) -> Optional[int]:
+    """'Create 10 flashcards' -> 10 (the planner does not always pass a count)."""
+    m = re.search(r"\b(\d{1,2})\s+(?:flash\s?cards?|cards?)\b", query, re.IGNORECASE)
+    return int(m.group(1)) if m else None
+
+
 class FlashcardWorker(BaseWorker):
     """
     Specialized worker for generating active-recall question-and-answer flashcards.
@@ -31,7 +37,7 @@ class FlashcardWorker(BaseWorker):
         start_time = time.perf_counter()
         query = task.input_mapping.get("query") or context.get("query") or task.description
         upstream_results = context.get("upstream_results", {})
-        count = limits.flashcard_count(task.input_mapping.get("count"))
+        count = limits.flashcard_count(task.input_mapping.get("count") or _count_in(query))
         user_id = context.get("user_id", "")
 
         # Incorporate upstream synthesized evidence if present
@@ -45,7 +51,9 @@ class FlashcardWorker(BaseWorker):
 
         prompt_text = (
             f"Generate {count} active-recall study flashcards on the topic: '{query}'.\n"
-            + (f"\nReference Material:\n{source_context}\n" if source_context else "")
+            + (f"\nReference Material:\n{source_context}\n"
+               "\nUse only facts stated in the reference material; do not add facts from elsewhere.\n"
+               if source_context else "")
         )
 
         messages = [
