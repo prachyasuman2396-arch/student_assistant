@@ -1,8 +1,10 @@
 "use client";
 
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useRef, useMemo, useCallback, useSyncExternalStore } from "react";
 import { Sidebar } from "./Sidebar";
 import { ChatHeader } from "./ChatHeader";
+import { ContextTelemetryPanel } from "./ContextTelemetryPanel";
+import { MobileBottomNav, MobileTab } from "./MobileBottomNav";
 import { ChatView } from "../chat/ChatView";
 import { AmbientBackground } from "../visual/AmbientBackground";
 import { StudyToolsModal } from "../study/StudyToolsModal";
@@ -11,11 +13,13 @@ import { AuthModal } from "../auth/AuthModal";
 import { ProfileSettingsModal } from "../settings/ProfileSettingsModal";
 import {
   studyApi,
+  API_BASE_URL,
   AuthUser,
   StudentProfile,
   ChatMessage,
   ConversationItem,
   StudyDocument,
+  HealthStatus,
 } from "@/services/api";
 
 export function AppShell() {
@@ -26,23 +30,55 @@ export function AppShell() {
   const [conversations, setConversations] = useState<ConversationItem[]>([]);
   const [currentConversationId, setCurrentConversationId] = useState<string | null>(null);
   const [messages, setMessages] = useState<ChatMessage[]>([]);
+  const [documents, setDocuments] = useState<StudyDocument[]>([]);
+  const [attachedDoc, setAttachedDoc] = useState<{ id: string; filename: string } | null>(null);
   const [isLoading, setIsLoading] = useState(false);
+  const [streamStatus, setStreamStatus] = useState<string | undefined>(undefined);
   const [isSidebarOpen, setIsSidebarOpen] = useState(false);
+  const isDesktop = useSyncExternalStore(
+    (onStoreChange) => {
+      if (typeof window === "undefined") return () => {};
+      window.addEventListener("resize", onStoreChange);
+      return () => window.removeEventListener("resize", onStoreChange);
+    },
+    () => (typeof window !== "undefined" ? window.innerWidth >= 1280 : true),
+    () => true
+  );
+  const [contextPanelOverride, setContextPanelOverride] = useState<boolean | null>(null);
+  const isContextPanelOpen = contextPanelOverride ?? isDesktop;
+  const [isSearchOpen, setIsSearchOpen] = useState(false);
   const [isStudyModalOpen, setIsStudyModalOpen] = useState(false);
   const [isLibraryModalOpen, setIsLibraryModalOpen] = useState(false);
-  const [isBackendOnline, setIsBackendOnline] = useState(true);
+  const [healthStatus, setHealthStatus] = useState<HealthStatus>({ status: "healthy" });
+  const [errorBanner, setErrorBanner] = useState<{
+    message: string;
+    requiresAuth?: boolean;
+  } | null>(null);
   const [composerText, setComposerText] = useState("");
+  const [selectedModel, setSelectedModel] = useState("auto");
+  const [mobileTab, setMobileTab] = useState<MobileTab>("chat");
 
-  // Initial load
-  useEffect(() => {
-    checkHealthAndInit();
+  const abortControllerRef = useRef<AbortController | null>(null);
+
+  const selectConversation = useCallback(async (id: string) => {
+    setCurrentConversationId(id);
+    const msgs = await studyApi.getMessages(id);
+    setMessages(msgs);
+    setIsSidebarOpen(false);
+    setMobileTab("chat");
   }, []);
 
-  const checkHealthAndInit = async () => {
+  const checkHealthAndInit = useCallback(async () => {
     const health = await studyApi.checkHealth();
-    setIsBackendOnline(health.status !== "offline");
+    setHealthStatus(health);
+    if (health.status === "offline") {
+      setErrorBanner({
+        message: `Backend unreachable at ${API_BASE_URL}. Start the FastAPI server or check NEXT_PUBLIC_API_BASE_URL.`,
+      });
+    } else {
+      setErrorBanner(null);
+    }
 
-    // The access token is in memory only; restore it from the refresh cookie on load.
     if (!(await studyApi.ensureSession())) {
       return;
     }
@@ -54,18 +90,64 @@ export function AppShell() {
     }
 
     setAuthUser(me);
-    const [prof, convs] = await Promise.all([
+    const [prof, convs, docs] = await Promise.all([
       studyApi.getProfile(),
       studyApi.getConversations(),
+      studyApi.getDocuments(),
     ]);
     setUserProfile(prof);
     setConversations(convs);
+    setDocuments(docs);
     if (convs.length > 0) {
-      selectConversation(convs[0].id);
+      await selectConversation(convs[0].id);
     }
-  };
+  }, [selectConversation]);
+
+  useEffect(() => {
+    let cancelled = false;
+    async function init() {
+      const health = await studyApi.checkHealth();
+      if (cancelled) return;
+      setHealthStatus(health);
+      if (health.status === "offline") {
+        setErrorBanner({
+          message: `Backend unreachable at ${API_BASE_URL}. Start the FastAPI server or check NEXT_PUBLIC_API_BASE_URL.`,
+        });
+      }
+
+      if (!(await studyApi.ensureSession()) || cancelled) return;
+      const me = await studyApi.getMe();
+      if (!me || cancelled) {
+        if (!cancelled) setAuthUser(null);
+        return;
+      }
+
+      setAuthUser(me);
+      const [prof, convs, docs] = await Promise.all([
+        studyApi.getProfile(),
+        studyApi.getConversations(),
+        studyApi.getDocuments(),
+      ]);
+      if (cancelled) return;
+      setUserProfile(prof);
+      setConversations(convs);
+      setDocuments(docs);
+      if (convs.length > 0) {
+        const msgs = await studyApi.getMessages(convs[0].id);
+        if (!cancelled) {
+          setCurrentConversationId(convs[0].id);
+          setMessages(msgs);
+        }
+      }
+    }
+    void init();
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   const handleAuthSuccess = async () => {
+    setErrorBanner(null);
     await checkHealthAndInit();
   };
 
@@ -74,21 +156,18 @@ export function AppShell() {
     setAuthUser(null);
     setUserProfile(null);
     setConversations([]);
+    setDocuments([]);
     setMessages([]);
     setCurrentConversationId(null);
-  };
-
-  const selectConversation = async (id: string) => {
-    setCurrentConversationId(id);
-    const msgs = await studyApi.getMessages(id);
-    setMessages(msgs);
-    setIsSidebarOpen(false);
   };
 
   const handleNewChat = () => {
+    abortControllerRef.current?.abort();
     setCurrentConversationId(null);
     setMessages([]);
+    setErrorBanner(null);
     setIsSidebarOpen(false);
+    setMobileTab("home");
   };
 
   const handleDeleteConversation = async (id: string) => {
@@ -101,27 +180,18 @@ export function AppShell() {
     }
   };
 
-  const handleSendMessage = async (text: string, documentId?: string, mode?: string) => {
-    // 1. Optimistic user message
-    const userMsg: ChatMessage = {
-      id: `usr-${Date.now()}`,
-      role: "user",
-      content: text,
-      created_at: new Date().toISOString(),
-    };
-    
-    // Assistant streaming message placeholder
-    const assistantMsgId = `ast-${Date.now()}`;
-    const assistantPlaceholder: ChatMessage = {
-      id: assistantMsgId,
-      role: "assistant",
-      content: "",
-      created_at: new Date().toISOString(),
-    };
+  const runChatStream = async (
+    text: string,
+    assistantMsgId: string,
+    documentId?: string
+  ) => {
+    abortControllerRef.current?.abort();
+    const controller = new AbortController();
+    abortControllerRef.current = controller;
 
-    setMessages((prev) => [...prev, userMsg, assistantPlaceholder]);
     setIsLoading(true);
-
+    setStreamStatus("Connecting to Presum AI...");
+    setErrorBanner(null);
     let hasReceivedToken = false;
 
     try {
@@ -137,6 +207,11 @@ export function AppShell() {
                 const updatedConvs = await studyApi.getConversations();
                 setConversations(updatedConvs);
               }
+            }
+          },
+          onStatus: (data) => {
+            if (data.message) {
+              setStreamStatus(data.message);
             }
           },
           onToken: (data) => {
@@ -179,32 +254,40 @@ export function AppShell() {
               )
             );
           },
-          onError: (err) => {
+          onError: (err, statusCode) => {
+            const requiresAuth = statusCode === 401;
+            setErrorBanner({
+              message: err,
+              requiresAuth,
+            });
             if (!hasReceivedToken) {
               setMessages((prev) =>
                 prev.map((msg) =>
                   msg.id === assistantMsgId
                     ? {
                         ...msg,
-                        content:
-                          "I encountered a momentary issue processing that request. Please try again or rephrase your question.",
+                        content: requiresAuth
+                          ? "Please sign in to chat with Presum AI."
+                          : `Unable to complete response: ${err}`,
                       }
                     : msg
                 )
               );
             }
           },
-        }
+        },
+        controller.signal
       );
     } catch (e: unknown) {
+      const msgText = e instanceof Error ? e.message : "Network connection failed.";
+      setErrorBanner({ message: msgText });
       if (!hasReceivedToken) {
         setMessages((prev) =>
           prev.map((msg) =>
             msg.id === assistantMsgId
               ? {
                   ...msg,
-                  content:
-                    "I'm having a brief connection issue right now. Please try your question again in a moment.",
+                  content: "Connection error while contacting Presum AI. Please retry.",
                 }
               : msg
           )
@@ -212,24 +295,107 @@ export function AppShell() {
       }
     } finally {
       setIsLoading(false);
+      setStreamStatus(undefined);
     }
+  };
+
+  const handleSendMessage = async (text: string, documentId?: string) => {
+    const nowIso = new Date().toISOString();
+    const userMsg: ChatMessage = {
+      id: `usr-${Date.now()}`,
+      role: "user",
+      content: text,
+      created_at: nowIso,
+    };
+
+    const assistantMsgId = `ast-${Date.now() + 1}`;
+    const assistantPlaceholder: ChatMessage = {
+      id: assistantMsgId,
+      role: "assistant",
+      content: "",
+      created_at: nowIso,
+    };
+
+    setMessages((prev) => [...prev, userMsg, assistantPlaceholder]);
+    setMobileTab("chat");
+    await runChatStream(text, assistantMsgId, documentId || attachedDoc?.id);
+  };
+
+  const handleRegenerateMessage = async (assistantMessageId: string) => {
+    if (isLoading) return;
+    const idx = messages.findIndex((m) => m.id === assistantMessageId);
+    if (idx <= 0) return;
+
+    let promptText = "";
+    for (let i = idx - 1; i >= 0; i--) {
+      if (messages[i].role === "user") {
+        promptText = messages[i].content;
+        break;
+      }
+    }
+    if (!promptText) return;
+
+    setMessages((prev) =>
+      prev.map((m) =>
+        m.id === assistantMessageId
+          ? {
+              ...m,
+              content: "",
+              citations: undefined,
+              latency_ms: undefined,
+              created_at: new Date().toISOString(),
+            }
+          : m
+      )
+    );
+    await runChatStream(promptText, assistantMessageId, attachedDoc?.id);
+  };
+
+  const handleStopStreaming = () => {
+    abortControllerRef.current?.abort();
+    setIsLoading(false);
+    setStreamStatus(undefined);
   };
 
   const handleUploadDocument = async (file: File): Promise<StudyDocument> => {
     const doc = await studyApi.uploadDocument(file);
+    setDocuments((prev) => [doc, ...prev]);
     return doc;
   };
 
+  const latestAssistantMessage = useMemo(() => {
+    for (let i = messages.length - 1; i >= 0; i--) {
+      if (messages[i].role === "assistant") return messages[i];
+    }
+    return undefined;
+  }, [messages]);
+
   const currentTitle =
     conversations.find((c) => c.id === currentConversationId)?.title ||
-    (messages.length > 0 ? "Current Study Session" : "New Study Session");
+    (messages.length > 0 ? "Active Research Session" : "New Chat");
+
+  const handleMobileTab = (tab: MobileTab) => {
+    setMobileTab(tab);
+    if (tab === "home") {
+      handleNewChat();
+    } else if (tab === "history") {
+      setIsSidebarOpen(true);
+    } else if (tab === "profile") {
+      if (authUser) {
+        setIsSettingsOpen(true);
+      } else {
+        setIsAuthModalOpen(true);
+      }
+    } else if (tab === "chat") {
+      setIsSidebarOpen(false);
+    }
+  };
 
   return (
-    <div className="relative flex h-screen w-screen overflow-hidden bg-[var(--bg-base)] text-[var(--text-primary)]">
-      {/* Pearlescent Ambient Lighting */}
+    <div className="relative flex h-screen w-screen overflow-hidden bg-[#07090E] text-[#F8FAFC]">
       <AmbientBackground />
 
-      {/* Sidebar */}
+      {/* Left Sidebar (260px on xl, drawer on < xl) */}
       <Sidebar
         conversations={conversations}
         currentConversationId={currentConversationId}
@@ -238,31 +404,74 @@ export function AppShell() {
         onDeleteConversation={handleDeleteConversation}
         onOpenStudyTools={() => setIsStudyModalOpen(true)}
         onOpenLibrary={() => setIsLibraryModalOpen(true)}
-        onOpenSettings={() => setIsSettingsOpen(true)}
+        onOpenSettings={() => (authUser ? setIsSettingsOpen(true) : setIsAuthModalOpen(true))}
         onOpenAuth={() => setIsAuthModalOpen(true)}
         authUser={authUser}
         userProfile={userProfile}
+        isBackendOnline={healthStatus.status !== "offline"}
         isOpen={isSidebarOpen}
         onToggleOpen={() => setIsSidebarOpen((prev) => !prev)}
       />
 
-      {/* Main Workspace Column */}
-      <div className="flex-1 flex flex-col h-full overflow-hidden lg:pl-[270px]">
+      {/* Center Chat Workspace (Fluid) */}
+      <div className="relative z-10 flex-1 flex flex-col min-w-0 h-full overflow-hidden">
         <ChatHeader
           title={currentTitle}
+          selectedModel={selectedModel}
+          onSelectModel={setSelectedModel}
           onOpenSidebar={() => setIsSidebarOpen(true)}
-          isBackendOnline={isBackendOnline}
+          onToggleSearch={() => setIsSearchOpen((prev) => !prev)}
+          onToggleHistory={() => setIsSidebarOpen((prev) => !prev)}
+          onToggleContextPanel={() => setContextPanelOverride(!isContextPanelOpen)}
+          onOpenSettings={() => (authUser ? setIsSettingsOpen(true) : setIsAuthModalOpen(true))}
+          isContextPanelOpen={isContextPanelOpen}
+          isBackendOnline={healthStatus.status !== "offline"}
         />
 
         <ChatView
           messages={messages}
           isLoading={isLoading}
+          streamStatus={streamStatus}
+          errorBanner={errorBanner}
+          onDismissError={() => setErrorBanner(null)}
+          onRetryConnection={checkHealthAndInit}
+          onOpenAuth={() => setIsAuthModalOpen(true)}
           onSendMessage={handleSendMessage}
+          onStopStreaming={handleStopStreaming}
+          onRegenerateMessage={handleRegenerateMessage}
           onUploadDocument={handleUploadDocument}
+          attachedDoc={attachedDoc}
+          onAttachDoc={(doc) => setAttachedDoc(doc)}
+          onClearAttachedDoc={() => setAttachedDoc(null)}
           composerText={composerText}
           onComposerTextChange={setComposerText}
+          isSearchOpen={isSearchOpen}
+          onCloseSearch={() => setIsSearchOpen(false)}
         />
       </div>
+
+      {/* Right Context & Telemetry Panel (280px collapsible on xl, drawer on < xl) */}
+      <ContextTelemetryPanel
+        isOpen={isContextPanelOpen}
+        onClose={() => setContextPanelOverride(false)}
+        conversationId={currentConversationId}
+        latestAssistantMessage={latestAssistantMessage}
+        documents={documents}
+        activeDocumentId={attachedDoc?.id}
+        onSelectDocument={(docId) => {
+          if (!docId) {
+            setAttachedDoc(null);
+            return;
+          }
+          const found = documents.find((d) => d.id === docId);
+          if (found) setAttachedDoc({ id: found.id, filename: found.filename });
+        }}
+        healthStatus={healthStatus}
+        selectedModelProfile={selectedModel}
+      />
+
+      {/* Mobile Bottom Navigation (< 768px) */}
+      <MobileBottomNav activeTab={mobileTab} onSelectTab={handleMobileTab} />
 
       {/* Modals */}
       <StudyToolsModal
@@ -274,7 +483,9 @@ export function AppShell() {
         isOpen={isLibraryModalOpen}
         onClose={() => setIsLibraryModalOpen(false)}
         onSelectDocumentForChat={(doc) => {
-          setComposerText(`What are the key concepts from ${doc.filename}?`);
+          setAttachedDoc({ id: doc.id, filename: doc.filename });
+          setComposerText(`Summarize the key concepts from ${doc.filename}.`);
+          setIsLibraryModalOpen(false);
         }}
       />
 

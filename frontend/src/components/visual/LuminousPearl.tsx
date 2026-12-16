@@ -10,23 +10,18 @@ interface LuminousPearlProps {
 
 export function LuminousPearl({ className = "", size = 260 }: LuminousPearlProps) {
   const containerRef = useRef<HTMLDivElement>(null);
-  const [hasWebGL, setHasWebGL] = useState<boolean>(true);
-
-  useEffect(() => {
-    if (!containerRef.current) return;
-
-    // Check WebGL availability
+  const [hasWebGL] = useState<boolean>(() => {
+    if (typeof document === "undefined") return true;
     try {
       const canvas = document.createElement("canvas");
-      const gl = canvas.getContext("webgl") || canvas.getContext("experimental-webgl");
-      if (!gl) {
-        setHasWebGL(false);
-        return;
-      }
+      return Boolean(canvas.getContext("webgl") || canvas.getContext("experimental-webgl"));
     } catch {
-      setHasWebGL(false);
-      return;
+      return false;
     }
+  });
+
+  useEffect(() => {
+    if (!containerRef.current || !hasWebGL) return;
 
     const container = containerRef.current;
     const width = size;
@@ -153,7 +148,7 @@ export function LuminousPearl({ className = "", size = 260 }: LuminousPearlProps
 
     // 9. Animation Loop
     let animId: number;
-    let clock = new THREE.Clock();
+    const clock = new THREE.Clock();
 
     const animate = () => {
       animId = requestAnimationFrame(animate);
@@ -200,7 +195,7 @@ export function LuminousPearl({ className = "", size = 260 }: LuminousPearlProps
       particleGeo.dispose();
       particleMat.dispose();
     };
-  }, [size]);
+  }, [size, hasWebGL]);
 
   if (!hasWebGL) {
     // Beautiful pure CSS / SVG fallback

@@ -4,11 +4,24 @@ import React from "react";
 
 export function AmbientBackground() {
   return (
-    <div className="fixed inset-0 pointer-events-none overflow-hidden z-0 select-none">
-      {/* Light mode / Dark mode atmospheric radial glows */}
-      <div className="absolute -top-[18%] -left-[10%] w-[55vw] h-[55vw] rounded-full bg-gradient-to-br from-[#8D79D6]/10 via-[#DDE8FF]/10 to-transparent blur-[120px] dark:from-[#927BFA]/12 dark:via-[#1E1D33]/20 dark:to-transparent" />
-      <div className="absolute top-[35%] -right-[15%] w-[50vw] h-[50vw] rounded-full bg-gradient-to-tl from-[#F3DDEB]/15 via-[#B8E5DE]/8 to-transparent blur-[140px] dark:from-[#E6B8D5]/8 dark:via-[#94DED2]/6 dark:to-transparent" />
-      <div className="absolute -bottom-[20%] left-[25%] w-[45vw] h-[45vw] rounded-full bg-gradient-to-t from-[#DCD3FF]/12 via-transparent to-transparent blur-[110px] dark:from-[#322F55]/20 dark:to-transparent" />
+    <div
+      className="fixed inset-0 pointer-events-none z-0 overflow-hidden presum-grid-bg"
+      aria-hidden="true"
+    >
+      {/* Subtle emerald top-left radial glow */}
+      <div
+        className="absolute -top-40 -left-32 w-[520px] h-[520px] rounded-full opacity-20 blur-[120px]"
+        style={{
+          background: "radial-gradient(circle, rgba(16,185,129,0.35) 0%, rgba(7,9,14,0) 70%)",
+        }}
+      />
+      {/* Subtle royal-blue bottom-right radial glow */}
+      <div
+        className="absolute -bottom-44 -right-32 w-[560px] h-[560px] rounded-full opacity-20 blur-[130px]"
+        style={{
+          background: "radial-gradient(circle, rgba(37,99,235,0.38) 0%, rgba(7,9,14,0) 70%)",
+        }}
+      />
     </div>
   );
 }

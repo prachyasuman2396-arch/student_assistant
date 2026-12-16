@@ -1,6 +1,12 @@
-const API_BASE_URL = process.env.NEXT_PUBLIC_API_BASE_URL || "http://localhost:8000";
+const API_BASE_URL =
+  process.env.NEXT_PUBLIC_API_BASE_URL ||
+  process.env.VITE_API_BASE_URL ||
+  "http://localhost:8000";
+
+export { API_BASE_URL };
 
 export interface CitationItem {
+  chunk_id?: string;
   filename?: string;
   page_number?: number;
   similarity_score?: number;
@@ -12,16 +18,32 @@ export interface CitationItem {
   doi?: string;
   url?: string;
   evidence_level?: string;
+  card_id?: string;
+  claim?: string;
+  supporting_quote?: string;
+  source_url?: string;
+  source_domain?: string;
+  source_publisher?: string;
+  source_credibility?: number;
+  content_type?: string;
+  corroborated?: boolean;
 }
 
 export interface CitationsMetadata {
   documents?: CitationItem[];
   research_papers?: CitationItem[];
+  web_sources?: CitationItem[];
 }
 
 export interface StreamChatEvents {
   onStart?: (data: { conversation_id: string }) => void;
-  onStatus?: (data: { status: string; message: string }) => void;
+  onStatus?: (data: {
+    status: string;
+    node?: string;
+    task_id?: string;
+    worker?: string;
+    message?: string;
+  }) => void;
   onCitation?: (data: { citations: CitationsMetadata }) => void;
   onToken?: (data: { token: string; provider?: string; model?: string }) => void;
   onEnd?: (data: {
@@ -32,7 +54,7 @@ export interface StreamChatEvents {
     latency_ms: number;
     citations: CitationsMetadata;
   }) => void;
-  onError?: (err: string) => void;
+  onError?: (err: string, statusCode?: number) => void;
 }
 
 export interface UserProfileData {
@@ -59,8 +81,11 @@ export interface ChatMessage {
   content: string;
   provider?: string;
   model?: string;
+  tokens_used?: number;
   latency_ms?: number;
   citations?: CitationsMetadata;
+  retrieved_chunks_count?: number;
+  research_sources_count?: number;
   created_at?: string;
 }
 
@@ -77,7 +102,10 @@ export interface StudyDocument {
   filename: string;
   file_size_bytes: number;
   page_count: number;
-  status: "pending" | "processing" | "completed" | "failed";
+  chunk_count?: number;
+  status: "queued" | "pending" | "processing" | "completed" | "failed";
+  triage_summary?: Record<string, number> | null;
+  last_error?: Record<string, unknown> | null;
   error_message?: string;
   created_at: string;
 }
@@ -119,6 +147,55 @@ export interface StudentProfile {
   preferences_json: Record<string, unknown>;
 }
 
+export interface HealthStatus {
+  status: string;
+  app_name?: string;
+  environment?: string;
+  database?: string;
+  pgvector_extension?: string;
+  providers?: {
+    groq?: string;
+    gemini?: string;
+  };
+  models?: Record<string, unknown>;
+}
+
+function formatDetailValue(detail: unknown, fallback: string): string {
+  if (typeof detail === "string" && detail.trim()) {
+    return detail;
+  }
+  if (Array.isArray(detail) && detail.length > 0) {
+    const msgs = detail
+      .map((item) => {
+        if (typeof item === "string") return item;
+        if (item && typeof item === "object" && "msg" in item) {
+          const msg = String((item as { msg: unknown }).msg || "");
+          return msg.replace(/^Value error,\s*/i, "");
+        }
+        return "";
+      })
+      .filter(Boolean);
+    if (msgs.length > 0) return msgs.join(" ");
+  }
+  if (detail && typeof detail === "object") {
+    if ("msg" in detail) return String((detail as { msg: unknown }).msg);
+    if ("message" in detail) return String((detail as { message: unknown }).message);
+  }
+  return fallback;
+}
+
+function extractErrorMessage(raw: string, fallback: string): string {
+  if (!raw) return fallback;
+  try {
+    const parsed = JSON.parse(raw);
+    if (parsed?.detail !== undefined) return formatDetailValue(parsed.detail, fallback);
+    if (typeof parsed?.error === "string") return parsed.error;
+  } catch {
+    // Plain text fallback
+  }
+  return raw;
+}
+
 class StudyApiClient {
   // Access token lives in memory only (never localStorage). The long-lived refresh
   // token is an httpOnly cookie the browser sends to /api/v1/auth/refresh.
@@ -128,7 +205,6 @@ class StudyApiClient {
 
   constructor() {
     if (typeof window !== "undefined") {
-      // Clean up the bearer token older versions stored in localStorage.
       localStorage.removeItem("student_token");
     }
   }
@@ -187,7 +263,7 @@ class StudyApiClient {
     });
     if (!res.ok) {
       const err = await res.json().catch(() => ({}));
-      throw new Error(err.detail || "Invalid email or password.");
+      throw new Error(formatDetailValue(err?.detail, "Invalid email or password."));
     }
     const data = await res.json();
     this.setToken(data.access_token, data.expires_in);
@@ -212,7 +288,7 @@ class StudyApiClient {
     });
     if (!res.ok) {
       const err = await res.json().catch(() => ({}));
-      throw new Error(err.detail || "Could not create account.");
+      throw new Error(formatDetailValue(err?.detail, "Could not create account."));
     }
     const data = await res.json();
     this.setToken(data.access_token, data.expires_in);
@@ -271,14 +347,11 @@ class StudyApiClient {
     });
     if (!res.ok) {
       const err = await res.json().catch(() => ({}));
-      throw new Error(err.detail || "Failed to save settings.");
+      throw new Error(formatDetailValue(err?.detail, "Failed to save settings."));
     }
     return await res.json();
   }
 
-  /**
-   * Return JWT token if logged in, or empty string for guest chat mode.
-   */
   /** Returns a usable access token, refreshing it first if it is missing or about to expire. */
   async ensureSession(): Promise<string> {
     if (!this.token || Date.now() > this.tokenExpiresAt - 30_000) {
@@ -287,7 +360,7 @@ class StudyApiClient {
     return this.token || "";
   }
 
-  async checkHealth(): Promise<{ status: string; database?: string; pgvector_extension?: string }> {
+  async checkHealth(): Promise<HealthStatus> {
     try {
       const res = await fetch(`${API_BASE_URL}/health`);
       if (res.ok) return await res.json();
@@ -362,6 +435,8 @@ class StudyApiClient {
     model?: string;
     latency_ms: number;
     citations: CitationsMetadata;
+    retrieved_chunks_count?: number;
+    research_sources_count?: number;
   }> {
     await this.ensureSession();
     const res = await fetch(`${API_BASE_URL}/api/v1/chat`, {
@@ -377,7 +452,7 @@ class StudyApiClient {
 
     if (!res.ok) {
       const err = await res.text();
-      throw new Error(`Chat error (${res.status}): ${err}`);
+      throw new Error(extractErrorMessage(err, `Chat error (${res.status})`));
     }
 
     return await res.json();
@@ -405,7 +480,10 @@ class StudyApiClient {
 
     if (!res.ok) {
       const err = await res.text();
-      callbacks?.onError?.(`Chat error (${res.status}): ${err}`);
+      callbacks?.onError?.(
+        extractErrorMessage(err, `Chat error (${res.status})`),
+        res.status
+      );
       return;
     }
 
@@ -417,6 +495,40 @@ class StudyApiClient {
     const reader = res.body.getReader();
     const decoder = new TextDecoder("utf-8");
     let buffer = "";
+    let currentEvent = "";
+
+    const dispatchLine = (line: string) => {
+      const trimmed = line.trim();
+      if (!trimmed) {
+        currentEvent = "";
+        return;
+      }
+      if (trimmed.startsWith("event:")) {
+        currentEvent = trimmed.slice(6).trim();
+      } else if (trimmed.startsWith("data:")) {
+        const rawData = trimmed.slice(5).trim();
+        try {
+          const payload = JSON.parse(rawData);
+          const eventType = currentEvent || payload.type;
+
+          if (eventType === "message_start") {
+            callbacks?.onStart?.(payload);
+          } else if (eventType === "status") {
+            callbacks?.onStatus?.(payload);
+          } else if (eventType === "citation") {
+            callbacks?.onCitation?.(payload);
+          } else if (eventType === "token") {
+            callbacks?.onToken?.(payload);
+          } else if (eventType === "message_end") {
+            callbacks?.onEnd?.(payload);
+          } else if (eventType === "error") {
+            callbacks?.onError?.(payload.error || "Streaming error");
+          }
+        } catch {
+          // Ignore non-JSON data line
+        }
+      }
+    };
 
     try {
       while (true) {
@@ -424,48 +536,20 @@ class StudyApiClient {
         if (done) break;
 
         buffer += decoder.decode(value, { stream: true });
-        const lines = buffer.split("\n");
+        const lines = buffer.split(/\r?\n/);
         buffer = lines.pop() || "";
 
-        let currentEvent = "";
         for (const line of lines) {
-          const trimmed = line.trim();
-          if (!trimmed) {
-            currentEvent = "";
-            continue;
-          }
-
-          if (trimmed.startsWith("event:")) {
-            currentEvent = trimmed.slice(6).trim();
-          } else if (trimmed.startsWith("data:")) {
-            const rawData = trimmed.slice(5).trim();
-            try {
-              const payload = JSON.parse(rawData);
-              const eventType = currentEvent || payload.type;
-
-              if (eventType === "message_start") {
-                callbacks?.onStart?.(payload);
-              } else if (eventType === "status") {
-                callbacks?.onStatus?.(payload);
-              } else if (eventType === "citation") {
-                callbacks?.onCitation?.(payload);
-              } else if (eventType === "token") {
-                callbacks?.onToken?.(payload);
-              } else if (eventType === "message_end") {
-                callbacks?.onEnd?.(payload);
-              } else if (eventType === "error") {
-                callbacks?.onError?.(payload.error || "Streaming error");
-              }
-            } catch {
-              // Ignore non-JSON line
-            }
-          }
+          dispatchLine(line);
         }
+      }
+      if (buffer.trim()) {
+        dispatchLine(buffer);
       }
     } catch (err: unknown) {
       const e = err as { name?: string; message?: string };
       if (e?.name === "AbortError") {
-        console.log("Stream generation aborted by user.");
+        // User aborted generation
       } else {
         callbacks?.onError?.(e?.message || "Stream read error");
       }
@@ -505,17 +589,20 @@ class StudyApiClient {
     const formData = new FormData();
     formData.append("file", file);
 
+    const headers: Record<string, string> = {};
+    if (this.token) {
+      headers["Authorization"] = `Bearer ${this.token}`;
+    }
+
     const res = await fetch(`${API_BASE_URL}/api/v1/documents/upload`, {
       method: "POST",
-      headers: {
-        Authorization: `Bearer ${this.token}`,
-      },
+      headers,
       body: formData,
     });
 
     if (!res.ok) {
       const err = await res.text();
-      throw new Error(`Upload failed (${res.status}): ${err}`);
+      throw new Error(extractErrorMessage(err, `Upload failed (${res.status})`));
     }
 
     return await res.json();
@@ -530,6 +617,46 @@ class StudyApiClient {
       if (res.ok) return await res.json();
     } catch (e) {
       console.error("Failed to fetch documents:", e);
+    }
+    return [];
+  }
+
+  async retryDocument(documentId: string): Promise<StudyDocument> {
+    await this.ensureSession();
+    const res = await fetch(`${API_BASE_URL}/api/v1/documents/${documentId}/retry`, {
+      method: "POST",
+      headers: this.getHeaders(),
+    });
+    if (!res.ok) {
+      const err = await res.text();
+      throw new Error(extractErrorMessage(err, "Failed to retry document"));
+    }
+    return await res.json();
+  }
+
+  async deleteDocument(documentId: string): Promise<boolean> {
+    await this.ensureSession();
+    try {
+      const res = await fetch(`${API_BASE_URL}/api/v1/documents/${documentId}`, {
+        method: "DELETE",
+        headers: this.getHeaders(),
+      });
+      return res.ok;
+    } catch {
+      return false;
+    }
+  }
+
+  async getWebEvidenceCards(conversationId?: string): Promise<CitationItem[]> {
+    await this.ensureSession();
+    try {
+      const url = conversationId
+        ? `${API_BASE_URL}/api/v1/web_research/cards?conversation_id=${encodeURIComponent(conversationId)}`
+        : `${API_BASE_URL}/api/v1/web_research/cards`;
+      const res = await fetch(url, { headers: this.getHeaders() });
+      if (res.ok) return await res.json();
+    } catch (e) {
+      console.error("Failed to fetch web evidence cards:", e);
     }
     return [];
   }
@@ -558,7 +685,7 @@ class StudyApiClient {
     return await res.json();
   }
 
-  async generateViva(topic: string, count = 3, difficulty = "medium"): Promise<any[]> {
+  async generateViva(topic: string, count = 3, difficulty = "medium"): Promise<Record<string, unknown>[]> {
     await this.ensureSession();
     const res = await fetch(`${API_BASE_URL}/api/v1/study/viva`, {
       method: "POST",
@@ -570,7 +697,7 @@ class StudyApiClient {
     return await res.json();
   }
 
-  async generateStudyPlan(subject: string, durationWeeks = 4, hoursPerWeek = 10): Promise<any> {
+  async generateStudyPlan(subject: string, durationWeeks = 4, hoursPerWeek = 10): Promise<Record<string, unknown>> {
     await this.ensureSession();
     const res = await fetch(`${API_BASE_URL}/api/v1/study/plan`, {
       method: "POST",
@@ -606,7 +733,10 @@ class StudyApiClient {
     return await res.json();
   }
 
-  async generateTopicComparison(topicA: string, topicB: string): Promise<{ topic_a: string; topic_b: string; comparison: string }> {
+  async generateTopicComparison(
+    topicA: string,
+    topicB: string
+  ): Promise<{ topic_a: string; topic_b: string; comparison: string }> {
     await this.ensureSession();
     const res = await fetch(`${API_BASE_URL}/api/v1/study/compare`, {
       method: "POST",
@@ -618,7 +748,7 @@ class StudyApiClient {
     return await res.json();
   }
 
-  async listMcpTools(category?: string): Promise<any[]> {
+  async listMcpTools(category?: string): Promise<Record<string, unknown>[]> {
     await this.ensureSession();
     const url = category
       ? `${API_BASE_URL}/api/v1/mcp/tools?category=${encodeURIComponent(category)}`
@@ -628,7 +758,11 @@ class StudyApiClient {
     return await res.json();
   }
 
-  async executeMcpTool(toolName: string, args: Record<string, any> = {}, conversationId?: string): Promise<any> {
+  async executeMcpTool(
+    toolName: string,
+    args: Record<string, unknown> = {},
+    conversationId?: string
+  ): Promise<Record<string, unknown>> {
     await this.ensureSession();
     const res = await fetch(`${API_BASE_URL}/api/v1/mcp/execute`, {
       method: "POST",

@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useState } from "react";
-import { X, GraduationCap, Sparkles, CheckCircle2, HelpCircle, Calendar, MessageSquare } from "lucide-react";
+import { X, GraduationCap, Sparkles, Calendar, MessageSquare } from "lucide-react";
 import { studyApi, QuizQuestion, Flashcard } from "@/services/api";
 
 interface StudyToolsModalProps {
@@ -13,10 +13,11 @@ export function StudyToolsModal({ isOpen, onClose }: StudyToolsModalProps) {
   const [activeTab, setActiveTab] = useState<"quiz" | "flashcards" | "viva" | "plan">("quiz");
   const [topic, setTopic] = useState("Cellular Respiration & Metabolism");
   const [isLoading, setIsLoading] = useState(false);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [quizQuestions, setQuizQuestions] = useState<QuizQuestion[]>([]);
   const [flashcards, setFlashcards] = useState<Flashcard[]>([]);
-  const [vivaItems, setVivaItems] = useState<any[]>([]);
-  const [studyPlan, setStudyPlan] = useState<any | null>(null);
+  const [vivaItems, setVivaItems] = useState<Record<string, unknown>[]>([]);
+  const [studyPlan, setStudyPlan] = useState<Record<string, unknown> | null>(null);
   const [selectedAnswers, setSelectedAnswers] = useState<Record<number, string>>({});
   const [revealedFlashcards, setRevealedFlashcards] = useState<Record<number, boolean>>({});
 
@@ -24,6 +25,7 @@ export function StudyToolsModal({ isOpen, onClose }: StudyToolsModalProps) {
 
   const handleGenerate = async () => {
     if (!topic.trim()) return;
+    setErrorMsg(null);
     try {
       setIsLoading(true);
       if (activeTab === "quiz") {
@@ -41,84 +43,64 @@ export function StudyToolsModal({ isOpen, onClose }: StudyToolsModalProps) {
         const res = await studyApi.generateStudyPlan(topic, 4, 12);
         setStudyPlan(res);
       }
-    } catch (e) {
-      console.error(e);
-      alert("Failed to generate study materials. Please check your backend connection.");
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : "Failed to generate study materials.");
     } finally {
       setIsLoading(false);
     }
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/40 backdrop-blur-xs">
-      <div className="relative w-full max-w-2xl max-h-[85vh] rounded-3xl glass-elevated border border-[var(--border-luminous)] shadow-2xl flex flex-col overflow-hidden">
-        {/* Header */}
-        <div className="flex items-center justify-between p-5 border-b border-[var(--border-light)]">
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/75 backdrop-blur-md">
+      <div className="relative w-full max-w-2xl max-h-[85vh] rounded-2xl bg-[#0D1219] border border-[#2563EB]/50 shadow-[0_0_30px_rgba(37,99,235,0.18)] flex flex-col overflow-hidden">
+        <div className="flex items-center justify-between p-5 border-b border-[#1E293B]">
           <div className="flex items-center gap-2.5">
-            <div className="p-2 rounded-xl bg-violet-100 dark:bg-violet-950/60 text-violet-600 dark:text-violet-400">
+            <div className="p-2 rounded-xl bg-[#2563EB]/15 border border-[#2563EB]/40 text-[#60A5FA]">
               <GraduationCap className="w-5 h-5" />
             </div>
             <div>
-              <h2 className="font-semibold text-base text-[var(--text-primary)]">
-                Exam Preparation & Study Workflows
+              <h2 className="font-semibold text-base text-[#F8FAFC]">
+                Presum Study Workflows
               </h2>
-              <p className="text-xs text-[var(--text-muted)]">
-                Practice high-yield MCQs, active-recall flashcards, viva voce, and study schedules
+              <p className="text-xs text-[#94A3B8]">
+                High-yield MCQs, active-recall flashcards, oral viva, and study schedules
               </p>
             </div>
           </div>
 
           <button
+            type="button"
             onClick={onClose}
-            className="p-1.5 rounded-lg text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-black/5 dark:hover:bg-white/5 cursor-pointer"
+            aria-label="Close study workflows"
+            className="p-1.5 rounded-lg text-[#94A3B8] hover:text-[#F8FAFC] hover:bg-[#111822] cursor-pointer"
           >
             <X className="w-5 h-5" />
           </button>
         </div>
 
-        {/* Tab & Generator Controls */}
-        <div className="p-5 border-b border-[var(--border-light)] space-y-4">
+        <div className="p-5 border-b border-[#1E293B] space-y-4">
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5">
-            <button
-              onClick={() => setActiveTab("quiz")}
-              className={`py-2 text-xs font-semibold rounded-xl transition-all cursor-pointer ${
-                activeTab === "quiz"
-                  ? "bg-violet-600 text-white shadow-sm"
-                  : "bg-black/5 dark:bg-white/5 text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
-              }`}
-            >
-              Exam MCQs
-            </button>
-            <button
-              onClick={() => setActiveTab("flashcards")}
-              className={`py-2 text-xs font-semibold rounded-xl transition-all cursor-pointer ${
-                activeTab === "flashcards"
-                  ? "bg-violet-600 text-white shadow-sm"
-                  : "bg-black/5 dark:bg-white/5 text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
-              }`}
-            >
-              Flashcards
-            </button>
-            <button
-              onClick={() => setActiveTab("viva")}
-              className={`py-2 text-xs font-semibold rounded-xl transition-all cursor-pointer ${
-                activeTab === "viva"
-                  ? "bg-violet-600 text-white shadow-sm"
-                  : "bg-black/5 dark:bg-white/5 text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
-              }`}
-            >
-              Oral Viva
-            </button>
-            <button
-              onClick={() => setActiveTab("plan")}
-              className={`py-2 text-xs font-semibold rounded-xl transition-all cursor-pointer ${
-                activeTab === "plan"
-                  ? "bg-violet-600 text-white shadow-sm"
-                  : "bg-black/5 dark:bg-white/5 text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
-              }`}
-            >
-              Study Plan
-            </button>
+            {(
+              [
+                ["quiz", "Exam MCQs"],
+                ["flashcards", "Flashcards"],
+                ["viva", "Oral Viva"],
+                ["plan", "Study Plan"],
+              ] as const
+            ).map(([id, label]) => (
+              <button
+                key={id}
+                type="button"
+                onClick={() => setActiveTab(id)}
+                className={`py-2 text-xs font-semibold rounded-xl border transition-all cursor-pointer ${
+                  activeTab === id
+                    ? "bg-[#0F1E3D] border-[#2563EB] text-[#F8FAFC]"
+                    : "bg-[#111822] border-[#1E293B] text-[#94A3B8] hover:text-[#F8FAFC]"
+                }`}
+              >
+                {label}
+              </button>
+            ))}
           </div>
 
           <div className="flex gap-2">
@@ -127,12 +109,13 @@ export function StudyToolsModal({ isOpen, onClose }: StudyToolsModalProps) {
               value={topic}
               onChange={(e) => setTopic(e.target.value)}
               placeholder="Enter subject or study topic..."
-              className="flex-1 px-3.5 py-2 rounded-xl bg-black/5 dark:bg-white/5 border border-[var(--border-light)] text-xs text-[var(--text-primary)] outline-none focus:border-violet-400"
+              className="flex-1 px-3.5 py-2 rounded-xl bg-[#111822] border border-[#1E293B] text-xs text-[#F8FAFC] outline-none focus:border-[#10B981]"
             />
             <button
+              type="button"
               onClick={handleGenerate}
               disabled={isLoading || !topic.trim()}
-              className="px-4 py-2 rounded-xl bg-gradient-to-r from-violet-600 to-indigo-600 text-white text-xs font-medium shadow-sm hover:scale-[1.02] active:scale-[0.98] transition-all cursor-pointer disabled:opacity-50 flex items-center gap-1.5"
+              className="px-4 py-2 rounded-xl bg-[#2563EB] hover:bg-[#1D4ED8] text-[#F8FAFC] text-xs font-semibold transition-all cursor-pointer disabled:opacity-50 flex items-center gap-1.5"
             >
               {isLoading ? (
                 <div className="w-4 h-4 border-2 border-white border-t-transparent rounded-full animate-spin" />
@@ -144,172 +127,135 @@ export function StudyToolsModal({ isOpen, onClose }: StudyToolsModalProps) {
               )}
             </button>
           </div>
+          {errorMsg && <p className="text-xs text-rose-400">{errorMsg}</p>}
         </div>
 
-        {/* Content Body */}
         <div className="flex-1 overflow-y-auto p-5 space-y-4">
           {activeTab === "quiz" && (
-            <>
-              {quizQuestions.length === 0 ? (
-                <div className="text-center py-12 text-xs text-[var(--text-muted)]">
-                  Enter a study topic and click Generate to practice high-yield MCQs.
-                </div>
-              ) : (
-                quizQuestions.map((q, idx) => {
-                  const userAns = selectedAnswers[idx];
-                  return (
-                    <div
-                      key={idx}
-                      className="p-4 rounded-2xl glass-panel space-y-3 text-xs border border-[var(--border-light)]"
-                    >
-                      <div className="font-semibold text-sm text-[var(--text-primary)]">
-                        {idx + 1}. {q.question}
-                      </div>
-
-                      <div className="space-y-1.5">
-                        {q.options.map((opt, optIdx) => {
-                          const isSelected = userAns === opt;
-                          const isCorrect = opt === q.correct_answer;
-                          let btnStyle = "bg-black/5 dark:bg-white/5 hover:bg-violet-50 dark:hover:bg-violet-950/40";
-                          if (userAns) {
-                            if (isCorrect) btnStyle = "bg-emerald-500/15 border-emerald-500 text-emerald-800 dark:text-emerald-200";
-                            else if (isSelected) btnStyle = "bg-rose-500/15 border-rose-500 text-rose-800 dark:text-rose-200";
-                          }
-
-                          return (
-                            <button
-                              key={optIdx}
-                              onClick={() => setSelectedAnswers((prev) => ({ ...prev, [idx]: opt }))}
-                              className={`w-full text-left px-3.5 py-2 rounded-xl border border-transparent transition-all cursor-pointer text-xs ${btnStyle}`}
-                            >
-                              {opt}
-                            </button>
-                          );
-                        })}
-                      </div>
-
-                      {userAns && (
-                        <div className="p-3 rounded-xl bg-violet-50/70 dark:bg-violet-950/40 border border-violet-200 dark:border-violet-800 text-[11px] leading-relaxed text-[var(--text-secondary)]">
-                          <strong className="text-violet-700 dark:text-violet-300">Explanation: </strong>
-                          {q.explanation}
-                        </div>
-                      )}
+            quizQuestions.length === 0 ? (
+              <div className="text-center py-12 text-xs text-[#94A3B8]">
+                Enter a topic and click Generate to practice MCQs.
+              </div>
+            ) : (
+              quizQuestions.map((q, idx) => {
+                const userAns = selectedAnswers[idx];
+                return (
+                  <div key={idx} className="p-4 rounded-xl bg-[#111822] border border-[#1E293B] space-y-3 text-xs">
+                    <div className="font-semibold text-sm text-[#F8FAFC]">
+                      {idx + 1}. {q.question}
                     </div>
-                  );
-                })
-              )}
-            </>
+                    <div className="space-y-1.5">
+                      {q.options.map((opt, optIdx) => {
+                        const isSelected = userAns === opt;
+                        const isCorrect = opt === q.correct_answer;
+                        let btnStyle = "bg-[#0D1219] border-[#1E293B] text-[#CBD5E1] hover:border-[#2563EB]";
+                        if (userAns) {
+                          if (isCorrect) btnStyle = "bg-[#10B981]/15 border-[#10B981] text-[#00E676]";
+                          else if (isSelected) btnStyle = "bg-rose-500/15 border-rose-500 text-rose-300";
+                        }
+                        return (
+                          <button
+                            key={optIdx}
+                            type="button"
+                            onClick={() => setSelectedAnswers((prev) => ({ ...prev, [idx]: opt }))}
+                            className={`w-full text-left px-3.5 py-2 rounded-lg border transition-all cursor-pointer text-xs ${btnStyle}`}
+                          >
+                            {opt}
+                          </button>
+                        );
+                      })}
+                    </div>
+                    {userAns && (
+                      <div className="p-3 rounded-lg bg-[#0D1219] border border-[#10B981]/40 text-[11px] text-[#CBD5E1]">
+                        <strong className="text-[#00E676]">Explanation: </strong>
+                        {q.explanation}
+                      </div>
+                    )}
+                  </div>
+                );
+              })
+            )
           )}
 
           {activeTab === "flashcards" && (
-            <>
-              {flashcards.length === 0 ? (
-                <div className="text-center py-12 text-xs text-[var(--text-muted)]">
-                  Enter a topic and click Generate to create active-recall revision flashcards.
-                </div>
-              ) : (
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                  {flashcards.map((fc, idx) => {
-                    const isFlipped = revealedFlashcards[idx];
-                    return (
-                      <div
-                        key={idx}
-                        onClick={() =>
-                          setRevealedFlashcards((prev) => ({ ...prev, [idx]: !prev[idx] }))
-                        }
-                        className="p-4 rounded-2xl glass-panel min-h-[140px] flex flex-col justify-between cursor-pointer transition-all hover:-translate-y-0.5 hover:shadow-md border border-[var(--border-light)]"
-                      >
-                        <div className="text-xs font-semibold text-[var(--text-primary)] leading-relaxed">
-                          {isFlipped ? (
-                            <span className="text-violet-600 dark:text-violet-300">{fc.answer}</span>
-                          ) : (
-                            fc.question
-                          )}
-                        </div>
-                        <div className="text-[10px] text-[var(--text-muted)] pt-2 border-t border-[var(--border-light)] flex justify-between items-center">
-                          <span>{isFlipped ? "Answer" : "Question"}</span>
-                          <span className="text-violet-500">Click to flip</span>
-                        </div>
+            flashcards.length === 0 ? (
+              <div className="text-center py-12 text-xs text-[#94A3B8]">
+                Enter a topic and click Generate to create active-recall flashcards.
+              </div>
+            ) : (
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                {flashcards.map((fc, idx) => {
+                  const isFlipped = revealedFlashcards[idx];
+                  return (
+                    <div
+                      key={idx}
+                      onClick={() => setRevealedFlashcards((prev) => ({ ...prev, [idx]: !prev[idx] }))}
+                      className="p-4 rounded-xl bg-[#111822] border border-[#1E293B] hover:border-[#10B981]/50 min-h-[140px] flex flex-col justify-between cursor-pointer transition-all"
+                    >
+                      <div className="text-xs font-semibold leading-relaxed">
+                        {isFlipped ? (
+                          <span className="text-[#00E676]">{fc.answer}</span>
+                        ) : (
+                          <span className="text-[#F8FAFC]">{fc.question}</span>
+                        )}
                       </div>
-                    );
-                  })}
-                </div>
-              )}
-            </>
+                      <div className="text-[10px] text-[#94A3B8] pt-2 border-t border-[#1E293B] flex justify-between">
+                        <span>{isFlipped ? "Answer" : "Question"}</span>
+                        <span className="text-[#60A5FA]">Click to flip</span>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )
           )}
 
           {activeTab === "viva" && (
-            <>
-              {vivaItems.length === 0 ? (
-                <div className="text-center py-12 text-xs text-[var(--text-muted)]">
-                  Enter a topic and click Generate to practice oral examination viva questions.
-                </div>
-              ) : (
-                <div className="space-y-3">
-                  {vivaItems.map((v, idx) => (
-                    <div key={idx} className="p-4 rounded-2xl glass-panel space-y-2.5 text-xs border border-[var(--border-light)]">
-                      <div className="font-semibold text-sm text-[var(--text-primary)] flex items-center gap-2">
-                        <MessageSquare className="w-4 h-4 text-violet-500" />
-                        <span>Viva Question {idx + 1}: {v.viva_question}</span>
-                      </div>
-                      <div className="p-3 rounded-xl bg-black/5 dark:bg-white/5 text-[var(--text-secondary)] leading-relaxed">
-                        <strong className="text-[var(--text-primary)]">Model Answer: </strong>
-                        {v.model_answer}
-                      </div>
-                      {v.key_examiner_points && v.key_examiner_points.length > 0 && (
-                        <div className="text-[11px] text-violet-600 dark:text-violet-300">
-                          <strong>Must-Know Points: </strong>
-                          {v.key_examiner_points.join(" • ")}
-                        </div>
-                      )}
+            vivaItems.length === 0 ? (
+              <div className="text-center py-12 text-xs text-[#94A3B8]">
+                Enter a topic and click Generate to practice oral viva questions.
+              </div>
+            ) : (
+              <div className="space-y-3">
+                {vivaItems.map((v, idx) => (
+                  <div key={idx} className="p-4 rounded-xl bg-[#111822] border border-[#1E293B] space-y-2 text-xs">
+                    <div className="font-semibold text-sm text-[#F8FAFC] flex items-center gap-2">
+                      <MessageSquare className="w-4 h-4 text-[#10B981]" />
+                      <span>Viva {idx + 1}: {String(v.viva_question || "")}</span>
                     </div>
-                  ))}
-                </div>
-              )}
-            </>
+                    <div className="p-3 rounded-lg bg-[#0D1219] text-[#CBD5E1]">
+                      <strong className="text-[#00E676]">Model Answer: </strong>
+                      {String(v.model_answer || "")}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )
           )}
 
           {activeTab === "plan" && (
-            <>
-              {!studyPlan ? (
-                <div className="text-center py-12 text-xs text-[var(--text-muted)]">
-                  Enter your target subject or examination and click Generate to build a multi-week study schedule.
-                </div>
-              ) : (
-                <div className="space-y-4 text-xs">
-                  <div className="p-4 rounded-2xl glass-panel space-y-2 border border-violet-200 dark:border-violet-800">
-                    <div className="font-semibold text-sm text-violet-700 dark:text-violet-300 flex items-center gap-2">
-                      <Calendar className="w-4 h-4" />
-                      <span>{studyPlan.subject} — {studyPlan.total_weeks || 4}-Week Master Study Plan</span>
-                    </div>
-                    {studyPlan.exam_revision_strategy && (
-                      <p className="text-xs text-[var(--text-secondary)]">
-                        <strong>Strategy: </strong> {studyPlan.exam_revision_strategy}
-                      </p>
-                    )}
+            !studyPlan ? (
+              <div className="text-center py-12 text-xs text-[#94A3B8]">
+                Enter a subject and click Generate to build a multi-week study plan.
+              </div>
+            ) : (
+              <div className="space-y-3 text-xs">
+                <div className="p-4 rounded-xl bg-[#111822] border border-[#10B981]/40">
+                  <div className="font-semibold text-sm text-[#00E676] flex items-center gap-2">
+                    <Calendar className="w-4 h-4" />
+                    <span>{String(studyPlan.subject || topic)} — Study Plan</span>
                   </div>
-
-                  {Array.isArray(studyPlan.weekly_plan) && studyPlan.weekly_plan.map((wk: any, idx: number) => (
-                    <div key={idx} className="p-3.5 rounded-xl glass-panel space-y-2 border border-[var(--border-light)]">
-                      <div className="font-semibold text-xs text-[var(--text-primary)] flex justify-between">
-                        <span>Week {wk.week_number || idx + 1}: {wk.theme}</span>
-                        {wk.recommended_hours && <span className="text-violet-500">{wk.recommended_hours} hrs/wk</span>}
+                </div>
+                {Array.isArray(studyPlan.weekly_plan) &&
+                  studyPlan.weekly_plan.map((wk: Record<string, unknown>, idx: number) => (
+                    <div key={idx} className="p-3.5 rounded-xl bg-[#111822] border border-[#1E293B] space-y-1">
+                      <div className="font-semibold text-[#F8FAFC]">
+                        Week {String(wk.week_number || idx + 1)}: {String(wk.theme || "")}
                       </div>
-                      {wk.learning_objectives && (
-                        <div className="text-[11px] text-[var(--text-secondary)]">
-                          <strong>Objectives: </strong> {Array.isArray(wk.learning_objectives) ? wk.learning_objectives.join("; ") : wk.learning_objectives}
-                        </div>
-                      )}
-                      {wk.key_activities && (
-                        <div className="text-[11px] text-[var(--text-muted)]">
-                          <strong>Key Tasks: </strong> {Array.isArray(wk.key_activities) ? wk.key_activities.join(" • ") : wk.key_activities}
-                        </div>
-                      )}
                     </div>
                   ))}
-                </div>
-              )}
-            </>
+              </div>
+            )
           )}
         </div>
       </div>
