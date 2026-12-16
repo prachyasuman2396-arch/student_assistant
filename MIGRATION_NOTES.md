@@ -1,5 +1,29 @@
 # Migration Notes
 
+## Web research worker (Phase 4): behavior changes
+
+No migration.
+
+- **Web research now actually returns evidence**: the validator accepted almost no real page
+  (strict HTML parsing rejected HTML5), so expect web citations, LLM compression calls and
+  search API usage where there were none before.
+- **The worker now persists**: evidence cards are written to `web_evidence_cards` and page,
+  rejection and robots.txt caches go to Redis (`REDIS_URL`). Size Redis accordingly (see
+  follow-ups on cached page size).
+- Rejection layers: thin pages are now reported as `extraction` (was `syntactic`); new layers
+  `search` and `processing` record a failed search or URL without failing the task.
+- `FetchSummary.timed_out` is set when `WEB_WORKER_TIME_BUDGET_S` (40 s) runs out; the result is
+  partial rather than a failed task.
+- Evidence cards whose `supporting_quote` is not on the source page are dropped.
+- New settings: `WEB_WORKER_MAX_CONCURRENT_FETCHES` (6), `WEB_WORKER_TIME_BUDGET_S` (40).
+
+### Code
+- `SafeHttpClient.get(..., follow_cross_host=False)` raises `CrossHostRedirect` instead of
+  following a redirect to another host.
+- `WebCache(session_factory=...)` and `WebWorker(session_factory=..., redis_client=...)`;
+  `DentalGraphNodes(web_worker=...)`; `build_runtime(..., redis_client=...)`.
+- `cosine_similarity` moved to `app.core.vectors` (still importable from the consolidation jobs).
+
 ## Retrieval and models (Phase 3): breaking and behavior changes
 
 Apply migration `010_single_embedding_config` (`alembic upgrade head`). It drops the unused

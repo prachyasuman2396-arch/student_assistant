@@ -6,10 +6,7 @@ Each entry names where it was found and which phase should own it.
 ## Found in Phase 0
 
 ### Known failing tests (tracked as strict xfail)
-- **HTML5 rejection in the web validator** (`app/research/web/validator.py`, `etree.HTMLParser(recover=False)`).
-  6 tests are marked `xfail(strict=True)` via `XFAIL_HTML5` in `tests/research/web/test_validator.py`
-  and `tests/research/web/test_end_to_end.py`. Owner: **Phase 4.1**. Remove the markers when fixed
-  (strict xfail makes the suite fail as soon as they start passing).
+- ~~HTML5 rejection in the web validator~~ fixed in Phase 4.1; the markers are gone and no test is xfail.
 
 ### Real bugs reported by mypy (modules are in the mypy ignore list in `pyproject.toml`)
 - ~~`app/graph/checkpoint.py:20`~~ fixed in Phase 2.4 (module replaced by `app/graph/runtime.py`).
@@ -101,4 +98,22 @@ Each entry names where it was found and which phase should own it.
   because HF fast tokenizers are not thread-safe. Options: GPU, ONNX/int8 weights, request
   batching, a separate embedding/rerank service with several replicas, or reranking fewer than
   20 candidates. Owner: **Phase 7** (deployment sizing) with a decision on hardware.
+
+## Found in Phase 4
+
+- **Web evidence cards have no `embedding_model` column**, so the semantic card cache cannot
+  refuse vectors from another model (Phase 3.3 covers document chunks only). Add the column
+  and filter. Owner: **Phase 5** (with the memory tables).
+- **The URL cache stores whole raw HTML pages in Redis** (up to `WEB_WORKER_MAX_FETCH_MB`, for up
+  to 30 days for foundational pages). Store the extracted main content, or cap the cached size,
+  and set a Redis `maxmemory` policy. Owner: **Phase 7**.
+- **Robots.txt and the URL cache keep a per-process in-memory copy without a size bound**
+  (`_local_robots_cache`, `_local_url_cache`). Use a bounded LRU. Owner: **Phase 9**.
+- **The fixture pages are hand-written**, modelled on real layouts. Add a few recorded real pages
+  (with permission / license checked) to catch extractor regressions on markup we did not think of.
+  Owner: **Phase 8** (evaluation).
+- **The domain semaphore is per process.** Several API replicas can each fetch the same domain at
+  once. A Redis-based per-domain token bucket would make politeness global. Owner: **Phase 7**.
+- **Real-network smoke test**: nothing runs the worker against live search and sites. Add an
+  opt-in check (needs a search API key) for staging. Owner: **Phase 9**.
 
