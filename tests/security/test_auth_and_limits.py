@@ -84,6 +84,9 @@ async def test_guest_chat_has_tight_ip_limit(client, monkeypatch):
     second = await client.post("/api/v1/chat", json={"message": "q"})
     assert first.status_code != 429 and second.status_code == 429
     assert "retry-after" in second.headers
+    # Guests are told why and what to do, not just "slow down" (seen live after 10 questions).
+    detail = second.json()["detail"]
+    assert "sign in" in detail.lower() and "1 questions per hour" in detail
 
 
 async def test_daily_token_budget_blocks_chat(client, counter_store, monkeypatch):

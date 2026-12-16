@@ -194,7 +194,18 @@ async def chat_endpoint(
         await check_limit(store, f"rl:chat:ip:{ip}", settings.RATE_LIMIT_CHAT_PER_MINUTE_IP, 60)
         budget_key = f"user:{current_user.id}"
     else:  # guest mode (GUEST_CHAT_ENABLED): much tighter, per IP
-        await check_limit(store, f"rl:chat:guest:{ip}", settings.RATE_LIMIT_GUEST_CHAT_PER_HOUR_IP, 3600)
+        try:
+            await check_limit(store, f"rl:chat:guest:{ip}", settings.RATE_LIMIT_GUEST_CHAT_PER_HOUR_IP, 3600)
+        except HTTPException as exc:
+            if exc.status_code != 429:
+                raise
+            minutes = max(1, -(-int((exc.headers or {}).get("Retry-After", "60")) // 60))
+            raise HTTPException(
+                status_code=429,
+                detail=(f"Guest limit reached: {settings.RATE_LIMIT_GUEST_CHAT_PER_HOUR_IP} questions per hour. "
+                        f"Sign in to keep asking, or try again in about {minutes} minute(s)."),
+                headers=exc.headers,
+            ) from exc
         budget_key = f"guest:{ip}"
     await ensure_daily_budget_left(store, budget_key)
     runtime = require_runtime(runtime_or_none)

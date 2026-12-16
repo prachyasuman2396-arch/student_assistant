@@ -8,6 +8,23 @@ from app.core.config import settings
 from app.core.logging import logger
 
 
+_QUOTA_MARKERS = ("per day", "(rpd)", "(tpd)", "tokens per day")
+
+
+def _is_quota_exhausted(error: Exception) -> bool:
+    """A 429 that short retries cannot fix: a daily request/token quota, or a Retry-After
+    longer than a minute."""
+    text = str(error).lower()
+    if any(m in text for m in _QUOTA_MARKERS):
+        return True
+    response = getattr(error, "response", None)
+    retry_after = response.headers.get("retry-after") if response is not None else None
+    try:
+        return retry_after is not None and float(retry_after) > 60
+    except ValueError:
+        return False
+
+
 def _is_reasoning_model(model: str) -> bool:
     return any(model.startswith(prefix) for prefix in settings.GROQ_REASONING_MODEL_PREFIXES)
 
@@ -119,6 +136,11 @@ class GroqClient(BaseLLMClient):
                 )
 
             except RateLimitError as e:
+                if _is_quota_exhausted(e):
+                    # A daily/long quota: retrying for seconds cannot succeed. Fail now so the
+                    # router falls back to the other provider immediately.
+                    logger.error(f"[Groq quota exhausted] model={target_model}: {e}")
+                    raise
                 retries += 1
                 logger.warning(f"[Groq RateLimit] Attempt {retries}/{self._max_retries}: {e}")
                 if retries > self._max_retries:
