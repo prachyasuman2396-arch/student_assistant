@@ -247,6 +247,11 @@ class Settings(BaseSettings):
     WEB_WORKER_MAX_URLS_PER_QUERY: int = 5
     WEB_WORKER_MAX_FETCH_MB: int = 10
     WEB_WORKER_FETCH_TIMEOUT_S: float = 30.0
+    # Page fetches in flight per process (each domain is also limited to one at a time).
+    WEB_WORKER_MAX_CONCURRENT_FETCHES: int = 6
+    # Whole-invocation budget; the worker returns what it has when it runs out. Keep it
+    # below the orchestrator's per-task timeout (60 s).
+    WEB_WORKER_TIME_BUDGET_S: float = 40.0
     # Off by default: browsers resolve DNS themselves, so their requests cannot be IP-pinned.
     WEB_WORKER_PLAYWRIGHT_ENABLED: bool = False
     WEB_WORKER_PLAYWRIGHT_MAX_PER_INVOCATION: int = 1

@@ -1,6 +1,7 @@
+import asyncio
 import time
 from datetime import datetime, timezone
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.retry import is_retryable
@@ -99,84 +100,120 @@ class WebWorker(BaseWorker):
 
         planned_sub_queries = sub_queries or await self.query_planner.decompose(query)
         summary = FetchSummary()
-        all_cards: List[StoredEvidenceCard] = []
-        seen_urls = set()
-        playwright_used = 0
+        seen_urls: set = set()
+        playwright = {"used": 0}
+        cached_cards: Dict[int, List[StoredEvidenceCard]] = {}
+        url_cards: Dict[Tuple[int, int], List[StoredEvidenceCard]] = {}
 
-        for sq in planned_sub_queries:
-            # 1. Semantic card cache check
-            cached_cards = await self.cache.lookup_semantic_cards(sub_query=sq, user_id=user_id)
-            if cached_cards:
+        async def process_url(i: int, j: int, sq: str, url: str) -> None:
+            # 3. URL fetch / rejection cache check
+            url_cached = await self.cache.get_url_cache(url)
+            fetched_page: Optional[FetchedPage] = None
+            if url_cached:
+                if url_cached.get("status") == "rejected":
+                    summary.urls_rejected.append(
+                        RejectedURL(url=url, reason=url_cached.get("reason", "cached_rejection"), layer="cache")
+                    )
+                    return
+                if url_cached.get("status") == "ok" and url_cached.get("raw_html"):
+                    summary.cache_hits += 1
+                    fetched_page = FetchedPage(
+                        url=url,
+                        final_url=url_cached.get("final_url", url),
+                        status=200,
+                        raw_html=url_cached["raw_html"],
+                        fetch_method="cache",
+                        content_hash=url_cached.get("content_hash", ""),
+                    )
+
+            # 4. Live fetch (bounded per domain and globally inside the fetcher)
+            if fetched_page is None:
+                allow_pw = playwright["used"] < settings.WEB_WORKER_PLAYWRIGHT_MAX_PER_INVOCATION
+                try:
+                    fetched_page = await self.fetcher.fetch(
+                        url, user_id=user_id, preferred_language=preferred_language, allow_playwright=allow_pw
+                    )
+                    if fetched_page.fetch_method == "playwright":
+                        playwright["used"] += 1
+                except (SSRFBlockedError, RobotsDisallowedError, FetchRejectedError) as fe:
+                    summary.urls_rejected.append(RejectedURL(url=url, reason=str(fe), layer="fetch"))
+                    await self.cache.cache_rejection(url, str(fe))
+                    return
+
+            # 5. 7-layer validation
+            try:
+                validated = await self.validator.validate(fetched_page, query=sq, user_id=user_id)
+            except ValidationRejectedError as ve:
+                summary.urls_rejected.append(RejectedURL(url=url, reason=ve.reason, layer=ve.layer))
+                await self.cache.cache_rejection(url, f"{ve.layer}:{ve.reason}")
+                return
+            summary.urls_validated += 1
+            if fetched_page.fetch_method != "cache":
+                await self.cache.cache_fetched_page(fetched_page, content_type=validated.content_type)
+
+            # 6. LLM compression -> EvidenceCards
+            url_cards[(i, j)] = await self.compressor.compress(validated, query=query, sub_query=sq)
+
+        async def process_sub_query(i: int, sq: str) -> None:
+            # 1. Semantic card cache
+            cached = await self.cache.lookup_semantic_cards(sub_query=sq, user_id=user_id)
+            if cached:
                 summary.cache_hits += 1
-                all_cards.extend(cached_cards)
-                continue
-
-            # 2. Search provider lookup
-            hits = await self.search_provider.search(sq, max_results=settings.WEB_WORKER_MAX_URLS_PER_QUERY)
-            for hit in hits:
-                if len(all_cards) >= settings.WEB_WORKER_MAX_CARDS_PER_INVOCATION:
-                    break
-                if hit.url in seen_urls:
+                cached_cards[i] = cached
+                return
+            # 2. Search
+            try:
+                hits = await self.search_provider.search(sq, max_results=settings.WEB_WORKER_MAX_URLS_PER_QUERY)
+            except Exception as e:
+                logger.warning(f"Web search failed for a sub-query: {e!r}")
+                summary.urls_rejected.append(RejectedURL(url=f"search:{sq[:80]}", reason=type(e).__name__, layer="search"))
+                return
+            jobs = []
+            for j, hit in enumerate(hits):
+                if hit.url in seen_urls:  # checked and added without an await in between
                     continue
                 seen_urls.add(hit.url)
                 summary.urls_attempted += 1
+                jobs.append((hit.url, process_url(i, j, sq, hit.url)))
+            outcomes = await asyncio.gather(*(job for _, job in jobs), return_exceptions=True)
+            for (url, _), outcome in zip(jobs, outcomes):
+                if isinstance(outcome, BaseException):
+                    if isinstance(outcome, asyncio.CancelledError):
+                        raise outcome
+                    logger.warning(f"Web evidence processing failed for {url}: {outcome!r}")
+                    summary.urls_rejected.append(RejectedURL(url=url, reason=type(outcome).__name__, layer="processing"))
 
-                # 3. URL fetch / rejection cache check
-                url_cached = await self.cache.get_url_cache(hit.url)
-                fetched_page: Optional[FetchedPage] = None
-                if url_cached:
-                    if url_cached.get("status") == "rejected":
-                        summary.urls_rejected.append(
-                            RejectedURL(url=hit.url, reason=url_cached.get("reason", "cached_rejection"), layer="cache")
-                        )
-                        continue
-                    if url_cached.get("status") == "ok" and url_cached.get("raw_html"):
-                        summary.cache_hits += 1
-                        fetched_page = FetchedPage(
-                            url=hit.url,
-                            final_url=url_cached.get("final_url", hit.url),
-                            status=200,
-                            raw_html=url_cached["raw_html"],
-                            fetch_method="cache",
-                            content_hash=url_cached.get("content_hash", ""),
-                        )
+        # Sub-queries and their URLs run concurrently, under one time budget for the whole
+        # invocation. When it runs out, unfinished work is cancelled and the cards finished
+        # so far are returned (marked timed_out).
+        tasks = [asyncio.create_task(process_sub_query(i, sq)) for i, sq in enumerate(planned_sub_queries)]
+        try:
+            done, pending = await asyncio.wait(tasks, timeout=settings.WEB_WORKER_TIME_BUDGET_S) if tasks else (set(), set())
+        except asyncio.CancelledError:
+            for t in tasks:
+                t.cancel()
+            raise
+        if pending:
+            summary.timed_out = True
+            WEB_METRICS.web_fetch_rejections_total["time_budget"] += 1
+            logger.warning(
+                f"Web worker time budget ({settings.WEB_WORKER_TIME_BUDGET_S}s) ran out; "
+                f"returning partial results ({len(pending)} sub-queries unfinished)."
+            )
+            for t in pending:
+                t.cancel()
+            await asyncio.gather(*pending, return_exceptions=True)
+        for t in done:
+            if not t.cancelled() and t.exception() is not None:
+                logger.warning(f"Web sub-query failed: {t.exception()!r}")
 
-                # 4. Live fetch if not cached
-                if fetched_page is None:
-                    allow_pw = playwright_used < settings.WEB_WORKER_PLAYWRIGHT_MAX_PER_INVOCATION
-                    try:
-                        fetched_page = await self.fetcher.fetch(
-                            hit.url,
-                            user_id=user_id,
-                            preferred_language=preferred_language,
-                            allow_playwright=allow_pw,
-                        )
-                        if fetched_page.fetch_method == "playwright":
-                            playwright_used += 1
-                    except (SSRFBlockedError, RobotsDisallowedError, FetchRejectedError) as fe:
-                        summary.urls_rejected.append(RejectedURL(url=hit.url, reason=str(fe), layer="fetch"))
-                        await self.cache.cache_rejection(hit.url, str(fe))
-                        continue
-                    except Exception as e:
-                        summary.urls_rejected.append(RejectedURL(url=hit.url, reason=str(e), layer="fetch"))
-                        continue
-
-                # 5. 7-layer validation
-                try:
-                    validated = await self.validator.validate(fetched_page, query=sq, user_id=user_id)
-                    summary.urls_validated += 1
-                    if fetched_page.fetch_method != "cache":
-                        await self.cache.cache_fetched_page(fetched_page, content_type=validated.content_type)
-                except ValidationRejectedError as ve:
-                    summary.urls_rejected.append(RejectedURL(url=hit.url, reason=ve.reason, layer=ve.layer))
-                    await self.cache.cache_rejection(hit.url, f"{ve.layer}:{ve.reason}")
-                    continue
-
-                # 6. LLM compression -> EvidenceCards
-                cards = await self.compressor.compress(validated, query=query, sub_query=sq)
-                for c in cards:
-                    if len(all_cards) < settings.WEB_WORKER_MAX_CARDS_PER_INVOCATION:
-                        all_cards.append(c)
+        # Deterministic order (sub-query, then search rank), capped.
+        all_cards: List[StoredEvidenceCard] = []
+        for i in range(len(planned_sub_queries)):
+            all_cards.extend(cached_cards.get(i, []))
+            for key in sorted(k for k in url_cards if k[0] == i):
+                all_cards.extend(url_cards[key])
+        all_cards = all_cards[: settings.WEB_WORKER_MAX_CARDS_PER_INVOCATION]
 
         # 7. Cross-source corroboration
         corroborated_cards = await self.corroborator.corroborate(all_cards)

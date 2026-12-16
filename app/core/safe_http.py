@@ -148,6 +148,16 @@ def pinned_url(target: Target, ip: str) -> str:
     return urlunsplit(parts._replace(netloc=netloc))
 
 
+class CrossHostRedirect(Exception):
+    """Raised instead of following a redirect to another host when the caller asked to
+    handle those itself (``follow_cross_host=False``), e.g. to re-check robots.txt."""
+
+    def __init__(self, url: str, from_host: str):
+        self.url = url
+        self.from_host = from_host
+        super().__init__(f"Redirect from {from_host} to {url}")
+
+
 @dataclass
 class SafeResponse:
     url: str
@@ -213,8 +223,11 @@ class SafeHttpClient:
         max_bytes: Optional[int] = None,
         accept_status: Sequence[int] = (200,),
         pin: Optional[tuple[str, str]] = None,
+        follow_cross_host: bool = True,
     ) -> SafeResponse:
-        """GET ``url``. ``pin=(host, ip)`` reuses an IP already validated for that host."""
+        """GET ``url``. ``pin=(host, ip)`` reuses an IP already validated for that host.
+        With ``follow_cross_host=False`` a redirect to a different host raises
+        CrossHostRedirect (same-host redirects are still followed)."""
         allowed = frozenset(allowed_content_types) if allowed_content_types else self._allowed_content_types
         limit = max_bytes or self._max_bytes
         base_headers = {"User-Agent": self._user_agent, **(headers or {})}
@@ -254,6 +267,8 @@ class SafeHttpClient:
                             raise FetchRejectedError("Redirect without a Location header.")
                         redirects.append(target.url)
                         current = urljoin(target.url, location)
+                        if not follow_cross_host and urlsplit(current).hostname != target.host:
+                            raise CrossHostRedirect(current, target.host)
                         base_headers = {
                             k: v for k, v in base_headers.items() if k.lower() not in _STRIP_ON_REDIRECT
                         }

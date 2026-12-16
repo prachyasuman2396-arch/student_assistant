@@ -2,7 +2,6 @@ import asyncio
 import hashlib
 import time
 import urllib.robotparser
-import weakref
 from typing import Dict, Optional
 from urllib.parse import urlsplit
 
@@ -12,6 +11,7 @@ from app.core.config import settings
 from app.core.logging import logger
 from app.core.observability import traceable
 from app.core.safe_http import (
+    CrossHostRedirect,
     FetchRejectedError,
     SafeHttpClient,
     SSRFBlockedError,
@@ -32,6 +32,9 @@ __all__ = [
     "is_ip_disallowed",
     "resolve_and_validate_url",
 ]
+
+
+MAX_CROSS_HOST_REDIRECTS = 3
 
 
 class RobotsDisallowedError(PermissionError):
@@ -82,7 +85,11 @@ class WebFetcher:
             user_agent=self.user_agent,
         )
         self._playwright_fetcher = playwright_fetcher
-        self._domain_semaphores: weakref.WeakValueDictionary[str, asyncio.Semaphore] = weakref.WeakValueDictionary()
+        # Strong references: with a WeakValueDictionary an idle domain's semaphore could be
+        # collected and recreated, so the per-domain limit was not reliable.
+        self._domain_semaphores: Dict[str, asyncio.Semaphore] = {}
+        # One page fetch per domain at a time (politeness), and a global cap per process.
+        self._global_semaphore = asyncio.Semaphore(settings.WEB_WORKER_MAX_CONCURRENT_FETCHES)
         self._local_robots_cache: Dict[str, _RobotsCacheEntry] = {}
 
     def _get_domain_semaphore(self, domain: str) -> asyncio.Semaphore:
@@ -190,34 +197,47 @@ class WebFetcher:
         allow_playwright: bool = True,
     ) -> FetchedPage:
         t0 = time.perf_counter()
-        # One validated resolution per host, reused for robots.txt and the page.
-        current_url, host, pinned_ip = await resolve_and_validate_url(url, user_id=user_id)
-        path = urlsplit(current_url).path or "/"
+        current = url
+        # Same-host redirects are followed by the HTTP client. A redirect to another host
+        # comes back here, so that host gets its own SSRF validation, robots.txt check and
+        # domain limit (holding two domain semaphores at once could deadlock).
+        for _hop in range(MAX_CROSS_HOST_REDIRECTS + 1):
+            # One validated resolution per host, reused for robots.txt and the page.
+            current_url, host, pinned_ip = await resolve_and_validate_url(current, user_id=user_id)
+            path = urlsplit(current_url).path or "/"
 
-        if not await self.check_robots(host, path, user_id=user_id, pinned_ip=pinned_ip):
-            WEB_METRICS.web_fetch_rejections_total["robots_disallowed"] += 1
-            raise RobotsDisallowedError(f"robots.txt disallows fetching {current_url}")
+            if not await self.check_robots(host, path, user_id=user_id, pinned_ip=pinned_ip):
+                WEB_METRICS.web_fetch_rejections_total["robots_disallowed"] += 1
+                raise RobotsDisallowedError(f"robots.txt disallows fetching {current_url}")
 
-        headers = {
-            "User-Agent": self.user_agent,
-            "Accept": "text/html,application/xhtml+xml",
-            "Accept-Language": preferred_language,
-        }
-        async with self._get_domain_semaphore(host):
-            try:
-                resp = await self.http.get(
-                    current_url,
-                    headers=headers,
-                    allowed_content_types={"text/html", "application/xhtml+xml"},
-                    pin=(host, pinned_ip),
-                )
-            except SSRFBlockedError as exc:
-                log_security_event("ssrf_blocked", url, user_id, str(exc))
-                raise
-            except FetchRejectedError as exc:
-                reason = "size_exceeded" if "exceeds" in str(exc) else "rejected"
-                WEB_METRICS.web_fetch_rejections_total[reason] += 1
-                raise
+            headers = {
+                "User-Agent": self.user_agent,
+                "Accept": "text/html,application/xhtml+xml",
+                "Accept-Language": preferred_language,
+            }
+            async with self._get_domain_semaphore(host), self._global_semaphore:
+                try:
+                    resp = await self.http.get(
+                        current_url,
+                        headers=headers,
+                        allowed_content_types={"text/html", "application/xhtml+xml"},
+                        pin=(host, pinned_ip),
+                        follow_cross_host=False,
+                    )
+                    break
+                except CrossHostRedirect as redirect:
+                    current = redirect.url
+                    continue
+                except SSRFBlockedError as exc:
+                    log_security_event("ssrf_blocked", url, user_id, str(exc))
+                    raise
+                except FetchRejectedError as exc:
+                    reason = "size_exceeded" if "exceeds" in str(exc) else "rejected"
+                    WEB_METRICS.web_fetch_rejections_total[reason] += 1
+                    raise
+        else:
+            WEB_METRICS.web_fetch_rejections_total["rejected"] += 1
+            raise FetchRejectedError(f"More than {MAX_CROSS_HOST_REDIRECTS} cross-host redirects.")
 
         raw_html = resp.text
         final_url = resp.final_url

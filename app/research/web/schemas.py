@@ -85,6 +85,7 @@ class FetchSummary(BaseModel):
     urls_validated: int = 0
     urls_rejected: List[RejectedURL] = Field(default_factory=list)
     cache_hits: int = 0
+    timed_out: bool = False  # the time budget ran out; results are partial
 
 
 class WebEvidenceResult(BaseModel):
