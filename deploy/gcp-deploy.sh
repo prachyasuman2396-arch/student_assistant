@@ -4,28 +4,33 @@ set -euo pipefail
 # Easy Google Cloud Compute Engine deployment helper for Presum AI.
 #
 # Usage:
-#   1. From your local machine or Cloud Shell (creates the VM + firewall):
+#   1. Easiest 1-command deploy from GCP Cloud Shell (creates VM + deploys everything):
+#        ./deploy/gcp-deploy.sh --one-click
+#
+#   2. Or create the VM only (from local machine or Cloud Shell):
 #        ./deploy/gcp-deploy.sh --create-vm
 #
-#   2. On the GCP VM inside the cloned repo (sets up Docker, .env, HTTPS, and starts everything):
+#   3. Or run on an existing VM inside the cloned repo:
 #        ./deploy/gcp-deploy.sh --up
 #      Optional env overrides for non-interactive setup:
 #        DOMAIN=app.example.com GROQ_API_KEY=... GEMINI_API_KEY=... ./deploy/gcp-deploy.sh --up
 
 MODE="up"
-if [[ "${1:-}" == "--create-vm" ]]; then
+if [[ "${1:-}" == "--one-click" ]]; then
+  MODE="one-click"
+elif [[ "${1:-}" == "--create-vm" ]]; then
   MODE="create-vm"
 elif [[ "${1:-}" == "--up" || -z "${1:-}" ]]; then
   MODE="up"
 elif [[ "${1:-}" == "--help" || "${1:-}" == "-h" ]]; then
-  sed -n '4,13p' "$0"
+  sed -n '4,16p' "$0"
   exit 0
 else
-  echo "Unknown option: $1 (use --create-vm or --up)" >&2
+  echo "Unknown option: $1 (use --one-click, --create-vm, or --up)" >&2
   exit 1
 fi
 
-if [[ "$MODE" == "create-vm" ]]; then
+ensure_gcp_vm() {
   command -v gcloud >/dev/null 2>&1 || {
     echo "gcloud CLI not found. Install Google Cloud SDK or run this in GCP Cloud Shell." >&2
     exit 1
@@ -36,27 +41,88 @@ if [[ "$MODE" == "create-vm" ]]; then
   MACHINE_TYPE="${GCP_MACHINE_TYPE:-e2-standard-2}"
   DISK_SIZE="${GCP_DISK_SIZE:-50GB}"
 
-  echo "Creating firewall rules for HTTP (80) and HTTPS (443) if needed..."
+  echo "Checking firewall rules for HTTP (80) and HTTPS (443)..."
   gcloud compute firewall-rules describe default-allow-http >/dev/null 2>&1 || \
     gcloud compute firewall-rules create default-allow-http --allow=tcp:80 --target-tags=http-server --source-ranges=0.0.0.0/0 --quiet
   gcloud compute firewall-rules describe default-allow-https >/dev/null 2>&1 || \
     gcloud compute firewall-rules create default-allow-https --allow=tcp:443 --target-tags=https-server --source-ranges=0.0.0.0/0 --quiet
 
-  echo "Creating Compute Engine VM '$VM_NAME' ($MACHINE_TYPE, $DISK_SIZE) in $ZONE..."
-  gcloud compute instances create "$VM_NAME" \
-    --zone="$ZONE" \
-    --machine-type="$MACHINE_TYPE" \
-    --image-family=ubuntu-2404-lts-amd64 \
-    --image-project=ubuntu-os-cloud \
-    --boot-disk-size="$DISK_SIZE" \
-    --boot-disk-type=pd-balanced \
-    --tags=http-server,https-server
+  if gcloud compute instances describe "$VM_NAME" --zone="$ZONE" >/dev/null 2>&1; then
+    echo "VM '$VM_NAME' already exists in $ZONE (reusing it)."
+  else
+    echo "Creating Compute Engine VM '$VM_NAME' ($MACHINE_TYPE, $DISK_SIZE) in $ZONE..."
+    gcloud compute instances create "$VM_NAME" \
+      --zone="$ZONE" \
+      --machine-type="$MACHINE_TYPE" \
+      --image-family=ubuntu-2404-lts-amd64 \
+      --image-project=ubuntu-os-cloud \
+      --boot-disk-size="$DISK_SIZE" \
+      --boot-disk-type=pd-balanced \
+      --tags=http-server,https-server \
+      --quiet
+  fi
+}
 
+if [[ "$MODE" == "create-vm" ]]; then
+  ensure_gcp_vm
   echo ""
-  echo "VM created. Next, SSH into it and run --up:"
+  echo "VM ready. Next, SSH into it and run --up:"
   echo "  gcloud compute ssh $VM_NAME --zone=$ZONE"
   echo "  git clone https://github.com/prachyasuman2396-arch/student_assistant.git && cd student_assistant"
   echo "  ./deploy/gcp-deploy.sh --up"
+  exit 0
+fi
+
+if [[ "$MODE" == "one-click" ]]; then
+  ensure_gcp_vm
+
+  GROQ_VAL="${GROQ_API_KEY:-}"
+  GEMINI_VAL="${GEMINI_API_KEY:-}"
+  TAVILY_VAL="${TAVILY_API_KEY:-}"
+  if [[ -z "$GROQ_VAL" && -t 0 ]]; then
+    read -r -p "Enter GROQ_API_KEY: " GROQ_VAL
+  fi
+  if [[ -z "$GEMINI_VAL" && -t 0 ]]; then
+    read -r -p "Enter GEMINI_API_KEY: " GEMINI_VAL
+  fi
+  if [[ -z "$TAVILY_VAL" && -t 0 ]]; then
+    read -r -p "Enter TAVILY_API_KEY (optional, press Enter to skip): " TAVILY_VAL
+  fi
+
+  echo "Waiting for SSH on $VM_NAME..."
+  SSH_READY=0
+  for _ in $(seq 1 24); do
+    if gcloud compute ssh "$VM_NAME" --zone="$ZONE" --quiet --command="true" >/dev/null 2>&1; then
+      SSH_READY=1
+      break
+    fi
+    sleep 5
+  done
+  if [[ "$SSH_READY" -ne 1 ]]; then
+    echo "Timed out waiting for SSH on $VM_NAME. Run: gcloud compute ssh $VM_NAME --zone=$ZONE" >&2
+    exit 1
+  fi
+
+  REMOTE_REPO_DIR="student_assistant"
+  REPO_URL="${REPO_URL:-https://github.com/prachyasuman2396-arch/student_assistant.git}"
+  echo "Deploying Presum AI onto $VM_NAME..."
+  {
+    printf 'export GROQ_API_KEY=%q\n' "$GROQ_VAL"
+    printf 'export GEMINI_API_KEY=%q\n' "$GEMINI_VAL"
+    printf 'export TAVILY_API_KEY=%q\n' "$TAVILY_VAL"
+    [[ -n "${DOMAIN:-}" ]] && printf 'export DOMAIN=%q\n' "$DOMAIN"
+    cat <<EOF
+set -euo pipefail
+command -v git >/dev/null 2>&1 || (sudo apt-get update && sudo apt-get install -y git)
+if [ ! -d "$REMOTE_REPO_DIR" ]; then
+  git clone "$REPO_URL" "$REMOTE_REPO_DIR"
+fi
+cd "$REMOTE_REPO_DIR"
+git pull --ff-only || true
+chmod +x deploy/gcp-deploy.sh
+./deploy/gcp-deploy.sh --up
+EOF
+  } | gcloud compute ssh "$VM_NAME" --zone="$ZONE" --quiet --command="bash -s"
   exit 0
 fi
 
