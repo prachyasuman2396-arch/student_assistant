@@ -1,29 +1,126 @@
-name: RAG Evaluation
+name: Evaluation
 
-# Unit and integration tests now run in ci.yml. This workflow only runs the
-# golden-dataset eval. NOTE: its offline mode is tautological (always 1.0) and is
-# replaced by a real, gating eval in Phase 8.
+# PRs: the 'ci' subset replays recorded LLM responses (evaluation/cassettes/ci.json) through the
+# full graph over the ingested fixture corpus, and fails the PR if any threshold in
+# evaluation/thresholds.json is missed. Prompt changes that miss the cassette fail too:
+# re-record with `make eval-record` (needs GROQ_API_KEY / GEMINI_API_KEY).
+# Nightly and release branches: the 'full' subset against live models, compared with the
+# previous nightly and with evaluation/baseline.json.
 on:
-  push:
-    branches: [ main ]
   pull_request:
-    branches: [ main ]
+  push:
+    branches: [main, "release/**"]
+  schedule:
+    - cron: "17 3 * * *"
+  workflow_dispatch:
+
+concurrency:
+  group: eval-${{ github.ref }}-${{ github.event_name }}
+  cancel-in-progress: true
+
+env:
+  PYTHON_VERSION: "3.12"
+  LANGSMITH_TRACING: "false"
+  DATABASE_URL: postgresql+asyncpg://postgres:postgres@localhost:5432/dental_agent_db
+  DATABASE_SYNC_URL: postgresql+psycopg://postgres:postgres@localhost:5432/dental_agent_db
+  REDIS_URL: redis://localhost:6379/0
+  CELERY_BROKER_URL: redis://localhost:6379/1
+  CELERY_RESULT_BACKEND: redis://localhost:6379/2
+  EMBED_BACKEND: model
+  RERANK_BACKEND: model
+  HF_HOME: ${{ github.workspace }}/.hf
 
 jobs:
   eval:
+    name: ${{ github.event_name == 'pull_request' && 'Eval gate (recorded, ci subset)' || 'Eval (live, full)' }}
     runs-on: ubuntu-latest
+    timeout-minutes: 60
+    services:
+      db:
+        image: pgvector/pgvector:pg16
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: dental_agent_db
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U postgres -d dental_agent_db"
+          --health-interval 5s --health-timeout 5s --health-retries 10
+      redis:
+        image: redis:7-alpine
+        ports: ["6379:6379"]
+        options: >-
+          --health-cmd "redis-cli ping" --health-interval 5s --health-timeout 3s --health-retries 10
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
-          python-version: "3.12"
+          python-version: ${{ env.PYTHON_VERSION }}
           cache: pip
-          cache-dependency-path: requirements.lock
+          cache-dependency-path: requirements-dev.lock
       - name: Install dependencies
         run: |
           python -m pip install --upgrade pip
-          pip install -r requirements.lock
-      - name: Run golden dataset evaluation
+          pip install -r requirements-dev.lock
+      - name: Restore model weights
+        id: models
+        uses: actions/cache@v4
+        with:
+          path: .hf
+          key: hf-bge-m3-reranker-v2-m3-v1
+      - name: Download model weights
+        if: steps.models.outputs.cache-hit != 'true'
+        run: >-
+          python -c "from huggingface_hub import snapshot_download as d; from app.core.config import settings as s;
+          [d(m, ignore_patterns=['onnx/*', 'imgs/*', '*.onnx', '*.onnx_data']) for m in (s.EMBED_MODEL, s.RERANK_MODEL)]"
+      - name: Migrate
+        run: alembic upgrade head
+      - name: Previous nightly summary (trend baseline)
+        if: github.event_name != 'pull_request'
+        uses: actions/cache/restore@v4
+        with:
+          path: evaluation/previous-nightly.json
+          key: eval-nightly-${{ github.run_id }}
+          restore-keys: eval-nightly-
+
+      - name: Eval gate (replay, ci subset)
+        if: github.event_name == 'pull_request'
         env:
-          LANGSMITH_TRACING: "false"
-        run: python -m evaluation.run_eval --dataset evaluation/dental_eval_dataset.json
+          HF_HUB_OFFLINE: "1"
+        run: python -m evaluation.run_eval --mode replay --subset ci --baseline evaluation/baseline.json
+
+      - name: Eval (live, full subset)
+        if: github.event_name != 'pull_request'
+        env:
+          HF_HUB_OFFLINE: "1"
+          GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          LLM_PRICING_JSON: ${{ vars.LLM_PRICING_JSON || '{}' }}
+        run: |
+          test -n "$GROQ_API_KEY" || { echo "::error::GROQ_API_KEY secret is not set"; exit 1; }
+          baseline=evaluation/baseline.json
+          [ -f evaluation/previous-nightly.json ] && baseline=evaluation/previous-nightly.json
+          python -m evaluation.run_eval --mode live --subset full --baseline "$baseline"
+
+      - name: Keep this run's summary for the next nightly
+        if: always() && github.event_name != 'pull_request'
+        run: |
+          latest=$(ls -t evaluation/results/eval-full-live-*.json 2>/dev/null | head -1)
+          [ -n "$latest" ] && python -c "import json,sys; r=json.load(open(sys.argv[1])); json.dump({'summary': r['summary']}, open('evaluation/previous-nightly.json','w'))" "$latest" || true
+      - name: Save nightly summary
+        if: always() && github.event_name != 'pull_request'
+        uses: actions/cache/save@v4
+        with:
+          path: evaluation/previous-nightly.json
+          key: eval-nightly-${{ github.run_id }}
+
+      - name: Job summary
+        if: always()
+        run: cat $(ls -t evaluation/results/eval-*.md 2>/dev/null | head -1) >> "$GITHUB_STEP_SUMMARY" || true
+      - name: Upload results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: eval-results-${{ github.run_id }}
+          path: evaluation/results/eval-*
+          retention-days: 90
