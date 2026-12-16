@@ -1,0 +1,6 @@
+greenlet==3.5.6
+    # via
+    #   -c requirements.lock
+    #   playwright
+playwright==1.66.0
+    # via -r requirements-browser.txt

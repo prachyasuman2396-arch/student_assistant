@@ -1,0 +1,495 @@
+accelerate==1.16.0
+    # via
+    #   -c requirements.lock
+    #   docling-slim
+annotated-doc==0.0.7
+    # via
+    #   -c requirements.lock
+    #   typer
+annotated-types==0.8.0
+    # via
+    #   -c requirements.lock
+    #   pydantic
+anyio==4.16.0
+    # via
+    #   -c requirements.lock
+    #   httpx
+attrs==26.1.0
+    # via
+    #   -c requirements.lock
+    #   jsonschema
+    #   referencing
+beautifulsoup4==4.15.0
+    # via docling-slim
+certifi==2026.11.20
+    # via
+    #   -c requirements.lock
+    #   docling-slim
+    #   httpcore
+    #   httpx
+    #   requests
+charset-normalizer==3.5.3
+    # via
+    #   -c requirements.lock
+    #   requests
+click==8.5.1
+    # via
+    #   -c requirements.lock
+    #   python-oxmsg
+colorama==0.4.6 ; sys_platform == 'win32'
+    # via
+    #   -c requirements.lock
+    #   colorlog
+    #   tqdm
+    #   typer
+colorlog==6.12.0
+    # via rapidocr
+cuda-bindings==13.5.1 ; python_full_version < '3.15' and sys_platform == 'linux'
+    # via
+    #   -c requirements.lock
+    #   torch
+cuda-pathfinder==1.10.0 ; python_full_version < '3.15' and sys_platform == 'linux'
+    # via
+    #   -c requirements.lock
+    #   cuda-bindings
+cuda-toolkit==13.2.2 ; sys_platform == 'linux'
+    # via
+    #   -c requirements.lock
+    #   torch
+defusedxml==0.7.1
+    # via
+    #   docling-core
+    #   docling-slim
+dill==0.4.1
+    # via
+    #   -c requirements.lock
+    #   multiprocess
+doclang==0.11.0
+    # via docling-core
+docling==2.159.0
+    # via -r requirements-ingest.txt
+docling-core==2.110.0
+    # via
+    #   docling-parse
+    #   docling-slim
+docling-ibm-models==4.0.5
+    # via docling-slim
+docling-parse==7.29.1
+    # via docling-slim
+docling-slim==2.159.0
+    # via docling
+et-xmlfile==2.0.0
+    # via openpyxl
+faker==40.69.0
+    # via polyfactory
+filelock==4.6.1
+    # via
+    #   -c requirements.lock
+    #   huggingface-hub
+    #   torch
+    #   transformers
+filetype==1.2.0
+    # via
+    #   -c requirements.lock
+    #   docling-slim
+fsspec==2026.6.0
+    # via
+    #   -c requirements.lock
+    #   huggingface-hub
+    #   torch
+h11==0.16.0
+    # via
+    #   -c requirements.lock
+    #   httpcore
+hf-xet==1.8.2 ; platform_machine == 'aarch64' or platform_machine == 'amd64' or platform_machine == 'arm64' or platform_machine == 'x86_64'
+    # via
+    #   -c requirements.lock
+    #   huggingface-hub
+httpcore==1.0.9
+    # via
+    #   -c requirements.lock
+    #   httpx
+httpx==0.29.0
+    # via
+    #   -c requirements.lock
+    #   docling-slim
+huggingface-hub==0.36.2
+    # via
+    #   -c requirements.lock
+    #   accelerate
+    #   docling-ibm-models
+    #   docling-slim
+    #   tokenizers
+    #   transformers
+idna==3.22
+    # via
+    #   -c requirements.lock
+    #   anyio
+    #   httpx
+    #   requests
+jinja2==3.1.6
+    # via
+    #   -c requirements.lock
+    #   torch
+jsonref==1.1.0
+    # via docling-core
+jsonschema==4.26.0
+    # via
+    #   docling-core
+    #   docling-slim
+jsonschema-specifications==2025.9.1
+    # via jsonschema
+langcodes==3.5.1
+    # via docling-slim
+latex2mathml==3.81.1
+    # via docling-core
+lxml==5.4.0
+    # via
+    #   -c requirements.lock
+    #   doclang
+    #   python-docx
+    #   python-pptx
+mail-parser==4.15.0
+    # via docling-slim
+markdown-it-py==4.3.0
+    # via rich
+marko==2.2.6
+    # via docling-slim
+markupsafe==3.0.4
+    # via
+    #   -c requirements.lock
+    #   jinja2
+mdurl==0.1.2
+    # via markdown-it-py
+mpire==2.10.2
+    # via semchunk
+mpmath==1.3.0
+    # via
+    #   -c requirements.lock
+    #   sympy
+multiprocess==0.70.19
+    # via
+    #   -c requirements.lock
+    #   mpire
+networkx==3.7
+    # via
+    #   -c requirements.lock
+    #   torch
+numpy==2.5.5
+    # via
+    #   -c requirements.lock
+    #   accelerate
+    #   docling-ibm-models
+    #   docling-slim
+    #   opencv-python-headless
+    #   pandas
+    #   rapidocr
+    #   safetensors
+    #   scipy
+    #   shapely
+    #   torchvision
+    #   transformers
+nvidia-cublas==13.4.1.3 ; sys_platform == 'linux'
+    # via
+    #   -c requirements.lock
+    #   cuda-toolkit
+    #   nvidia-cudnn-cu13
+    #   nvidia-cusolver
+nvidia-cuda-cccl==13.3.5.0.6 ; sys_platform == 'linux'
+    # via
+    #   -c requirements.lock
+    #   nvidia-nvshmem-cu13
+nvidia-cuda-cupti==13.2.86 ; (platform_machine == 'aarch64' or platform_machine == 'x86_64') and sys_platform == 'linux'
+    # via
+    #   -c requirements.lock
+    #   cuda-toolkit
+nvidia-cuda-nvrtc==13.2.86 ; sys_platform == 'linux'
+    # via
+    #   -c requirements.lock
+    #   cuda-toolkit
+    #   nvidia-cublas
+nvidia-cuda-runtime==13.2.86 ; (platform_machine == 'aarch64' or platform_machine == 'x86_64') and sys_platform == 'linux'
+    # via
+    #   -c requirements.lock
+    #   cuda-toolkit
+nvidia-cudnn-cu13==9.26.0.51 ; sys_platform == 'linux'
+    # via
+    #   -c requirements.lock
+    #   torch
+nvidia-cufft==12.2.0.57 ; (platform_machine == 'aarch64' or platform_machine == 'x86_64') and sys_platform == 'linux'
+    # via
+    #   -c requirements.lock
+    #   cuda-toolkit
+nvidia-cufile==1.17.1.22 ; (platform_machine == 'aarch64' or platform_machine == 'x86_64') and sys_platform == 'linux'
+    # via
+    #   -c requirements.lock
+    #   cuda-toolkit
+nvidia-cusolver==12.2.0.11 ; (platform_machine == 'aarch64' or platform_machine == 'x86_64') and sys_platform == 'linux'
+    # via
+    #   -c requirements.lock
+    #   cuda-toolkit
+nvidia-cusparse==12.7.10.12 ; (platform_machine == 'aarch64' or platform_machine == 'x86_64') and sys_platform == 'linux'
+    # via
+    #   -c requirements.lock
+    #   cuda-toolkit
+    #   nvidia-cusolver
+nvidia-cusparselt-cu13==0.8.1 ; sys_platform == 'linux'
+    # via
+    #   -c requirements.lock
+    #   torch
+nvidia-nccl-cu13==2.30.7 ; sys_platform == 'linux'
+    # via
+    #   -c requirements.lock
+    #   torch
+nvidia-nvjitlink==13.5.79 ; (platform_machine == 'aarch64' or platform_machine == 'x86_64') and sys_platform == 'linux'
+    # via
+    #   -c requirements.lock
+    #   cuda-toolkit
+    #   nvidia-cufft
+    #   nvidia-cusolver
+    #   nvidia-cusparse
+nvidia-nvshmem-cu13==3.7.2 ; sys_platform == 'linux'
+    # via
+    #   -c requirements.lock
+    #   torch
+nvidia-nvtx==13.2.86 ; (platform_machine == 'aarch64' or platform_machine == 'x86_64') and sys_platform == 'linux'
+    # via
+    #   -c requirements.lock
+    #   cuda-toolkit
+olefile==0.47
+    # via python-oxmsg
+omegaconf==2.4.0
+    # via rapidocr
+opencv-python-headless==5.1.0.95
+    # via rapidocr
+openpyxl==3.1.5
+    # via docling-slim
+packaging==25.0
+    # via
+    #   -c requirements.lock
+    #   accelerate
+    #   huggingface-hub
+    #   transformers
+pandas==3.1.2
+    # via
+    #   -c requirements.lock
+    #   docling-core
+pillow==13.0.0
+    # via
+    #   -c requirements.lock
+    #   docling-core
+    #   docling-ibm-models
+    #   docling-parse
+    #   docling-slim
+    #   python-pptx
+    #   rapidocr
+    #   torchvision
+pluggy==1.7.0
+    # via docling-slim
+polyfactory==3.5.0
+    # via docling-slim
+psutil==7.2.2
+    # via
+    #   -c requirements.lock
+    #   accelerate
+pyclipper==1.4.0
+    # via rapidocr
+pydantic==2.14.4
+    # via
+    #   -c requirements.lock
+    #   docling-core
+    #   docling-parse
+    #   docling-slim
+    #   pydantic-settings
+pydantic-core==2.50.5
+    # via
+    #   -c requirements.lock
+    #   pydantic
+pydantic-settings==2.16.4
+    # via
+    #   -c requirements.lock
+    #   docling-core
+    #   docling-slim
+pygments==2.21.0
+    # via
+    #   mpire
+    #   rich
+pylatexenc==2.11
+    # via docling-slim
+pypdfium2==5.15.2
+    # via docling-slim
+python-dateutil==2.9.0.post0
+    # via
+    #   -c requirements.lock
+    #   pandas
+python-docx==1.2.0
+    # via docling-slim
+python-dotenv==1.2.4
+    # via
+    #   -c requirements.lock
+    #   docling-slim
+    #   pydantic-settings
+python-oxmsg==0.0.2
+    # via docling-slim
+python-pptx==1.0.2
+    # via docling-slim
+pywin32==312 ; sys_platform == 'win32'
+    # via
+    #   docling-parse
+    #   mpire
+pyyaml==6.0.5
+    # via
+    #   -c requirements.lock
+    #   accelerate
+    #   docling-core
+    #   huggingface-hub
+    #   omegaconf
+    #   rapidocr
+    #   transformers
+rapidocr==3.10.1
+    # via docling-slim
+referencing==0.37.0
+    # via
+    #   jsonschema
+    #   jsonschema-specifications
+regex==2026.12.10
+    # via
+    #   -c requirements.lock
+    #   transformers
+requests==2.34.2
+    # via
+    #   -c requirements.lock
+    #   docling-core
+    #   docling-slim
+    #   huggingface-hub
+    #   rapidocr
+    #   transformers
+rich==15.0.0
+    # via
+    #   docling-slim
+    #   typer
+rpds-py==2026.9.1
+    # via
+    #   jsonschema
+    #   referencing
+rtree==1.4.1
+    # via docling-slim
+safetensors==0.8.0
+    # via
+    #   -c requirements.lock
+    #   accelerate
+    #   docling-ibm-models
+    #   transformers
+scipy==1.18.1
+    # via
+    #   -c requirements.lock
+    #   docling-slim
+semchunk==3.2.5
+    # via docling-core
+setuptools==84.2.1
+    # via
+    #   -c requirements.lock
+    #   torch
+shapely==2.2.0
+    # via rapidocr
+shellingham==1.5.4
+    # via typer
+six==1.17.0
+    # via
+    #   -c requirements.lock
+    #   python-dateutil
+    #   rapidocr
+soupsieve==4.1.5
+    # via beautifulsoup4
+sympy==1.14.0
+    # via
+    #   -c requirements.lock
+    #   torch
+tabulate==0.10.0
+    # via docling-core
+tokenizers==0.22.2
+    # via
+    #   -c requirements.lock
+    #   transformers
+torch==2.15.0
+    # via
+    #   -c requirements.lock
+    #   accelerate
+    #   docling-ibm-models
+    #   docling-slim
+    #   safetensors
+    #   torchvision
+torchvision==0.29.2
+    # via
+    #   docling-ibm-models
+    #   docling-slim
+tqdm==4.70.1
+    # via
+    #   -c requirements.lock
+    #   docling-slim
+    #   huggingface-hub
+    #   mpire
+    #   rapidocr
+    #   semchunk
+    #   transformers
+transformers==4.57.6
+    # via
+    #   -c requirements.lock
+    #   docling-core
+    #   docling-ibm-models
+tree-sitter==0.26.1
+    # via docling-core
+tree-sitter-c==0.24.2
+    # via docling-core
+tree-sitter-javascript==0.25.0
+    # via docling-core
+tree-sitter-python==0.25.0
+    # via docling-core
+tree-sitter-typescript==0.23.2
+    # via docling-core
+triton==3.9.0 ; python_full_version < '3.16' and sys_platform == 'linux'
+    # via
+    #   -c requirements.lock
+    #   torch
+typer==0.27.3
+    # via
+    #   doclang
+    #   docling-core
+    #   docling-slim
+typing-extensions==4.16.0
+    # via
+    #   -c requirements.lock
+    #   anyio
+    #   beautifulsoup4
+    #   docling-core
+    #   huggingface-hub
+    #   polyfactory
+    #   pydantic
+    #   pydantic-core
+    #   pydantic-settings
+    #   python-docx
+    #   python-oxmsg
+    #   python-pptx
+    #   referencing
+    #   torch
+    #   typing-inspection
+typing-inspection==0.4.5
+    # via
+    #   -c requirements.lock
+    #   pydantic
+    #   pydantic-settings
+tzdata==2026.6 ; sys_platform == 'emscripten' or sys_platform == 'win32'
+    # via
+    #   -c requirements.lock
+    #   faker
+    #   pandas
+urllib3==2.8.1
+    # via
+    #   -c requirements.lock
+    #   requests
+websockets==16.1.1
+    # via
+    #   -c requirements.lock
+    #   docling-slim
+xlsxwriter==3.3.6
+    # via python-pptx

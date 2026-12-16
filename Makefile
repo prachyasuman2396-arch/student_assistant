@@ -29,6 +29,8 @@ lint:
 
 lock:
 	uv pip compile requirements.txt --universal --python-version 3.12 --no-header -o requirements.lock
+	uv pip compile requirements-ingest.txt -c requirements.lock --universal --python-version 3.12 --no-header -o requirements-ingest.lock
+	uv pip compile requirements-browser.txt -c requirements.lock --universal --python-version 3.12 --no-header -o requirements-browser.lock
 	uv pip compile requirements-dev.txt --universal --python-version 3.12 --no-header -o requirements-dev.lock
 
 eval:

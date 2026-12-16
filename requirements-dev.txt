@@ -1,5 +1,7 @@
 # Development and test dependencies. Runtime deps live in requirements.txt.
 -r requirements.txt
+-r requirements-ingest.txt
+-r requirements-browser.txt
 pytest>=8.3.3,<9.0.0
 pytest-asyncio>=0.24.0,<1.0.0
 pytest-mock>=3.14.0,<4.0.0

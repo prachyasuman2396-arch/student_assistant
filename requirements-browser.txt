@@ -1,0 +1,3 @@
+# Optional: JS-rendered page fallback for the web worker (WEB_WORKER_PLAYWRIGHT_ENABLED).
+# Only the "api-browser" image installs it (and Chromium).
+playwright>=1.40.0,<2.0.0

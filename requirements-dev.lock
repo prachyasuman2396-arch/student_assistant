@@ -82,7 +82,6 @@ cloudpickle==3.1.3
 colorama==0.4.6 ; sys_platform == 'win32'
     # via
     #   colorlog
-    #   loguru
     #   pytest
     #   tqdm
     #   typer
@@ -124,7 +123,7 @@ dnspython==2.9.2
 doclang==0.11.0
     # via docling-core
 docling==2.159.0
-    # via -r requirements.txt
+    # via -r requirements-ingest.txt
 docling-core==2.110.0
     # via
     #   docling-parse
@@ -144,8 +143,6 @@ et-xmlfile==2.0.0
 faker==40.69.0
     # via polyfactory
 fastapi==0.168.1
-    # via -r requirements.txt
-fastembed==0.10.0
     # via -r requirements.txt
 filelock==4.6.1
     # via
@@ -185,6 +182,7 @@ googleapis-common-protos==1.76.0
     # via
     #   google-api-core
     #   grpcio-status
+    #   opentelemetry-exporter-otlp-proto-http
 greenlet==3.5.6
     # via
     #   -r requirements.txt
@@ -200,6 +198,10 @@ grpcio==1.86.1
     #   grpcio-status
 grpcio-status==1.86.1
     # via google-api-core
+gunicorn==23.0.0
+    # via
+    #   -r requirements.txt
+    #   uvicorn-worker
 h11==0.16.0
     # via
     #   httpcore
@@ -233,7 +235,6 @@ huggingface-hub==0.36.2
     #   datasets
     #   docling-ibm-models
     #   docling-slim
-    #   fastembed
     #   peft
     #   sentence-transformers
     #   tokenizers
@@ -305,8 +306,6 @@ latex2mathml==3.81.1
     # via docling-core
 librt==0.17.0 ; platform_python_implementation != 'PyPy'
     # via mypy
-loguru==0.8.0
-    # via fastembed
 lxml==5.4.0
     # via
     #   -r requirements.txt
@@ -335,8 +334,6 @@ mdurl==0.1.2
     # via markdown-it-py
 meteorjson==3.13.0 ; platform_python_implementation != 'PyPy'
     # via langsmith
-mmh3==5.3.2
-    # via fastembed
 mpire==2.10.2
     # via semchunk
 mpmath==1.3.0
@@ -365,13 +362,11 @@ numpy==2.5.5
     #   datasets
     #   docling-ibm-models
     #   docling-slim
-    #   fastembed
     #   ir-datasets
     #   onnxruntime
     #   opencv-python-headless
     #   pandas
     #   peft
-    #   rank-bm25
     #   rapidocr
     #   safetensors
     #   scikit-learn
@@ -425,17 +420,39 @@ olefile==0.47
 omegaconf==2.4.0
     # via rapidocr
 onnxruntime==1.32.0
-    # via
-    #   -r requirements.txt
-    #   fastembed
+    # via -r requirements.txt
 opencv-python-headless==5.1.0.95
     # via rapidocr
 openpyxl==3.1.5
     # via docling-slim
 opentelemetry-api==1.46.1
     # via
+    #   -r requirements.txt
     #   fastapi
     #   google-api-core
+    #   opentelemetry-exporter-http-transport
+    #   opentelemetry-exporter-otlp-proto-http
+    #   opentelemetry-sdk
+    #   opentelemetry-semantic-conventions
+opentelemetry-exporter-http-transport==0.67b1
+    # via opentelemetry-exporter-otlp-proto-http
+opentelemetry-exporter-otlp-common==0.67b1
+    # via opentelemetry-exporter-otlp-proto-http
+opentelemetry-exporter-otlp-proto-common==1.46.1
+    # via opentelemetry-exporter-otlp-proto-http
+opentelemetry-exporter-otlp-proto-http==1.46.1
+    # via -r requirements.txt
+opentelemetry-proto==1.46.1
+    # via
+    #   opentelemetry-exporter-otlp-proto-common
+    #   opentelemetry-exporter-otlp-proto-http
+opentelemetry-sdk==1.46.1
+    # via
+    #   -r requirements.txt
+    #   opentelemetry-exporter-otlp-common
+    #   opentelemetry-exporter-otlp-proto-http
+opentelemetry-semantic-conventions==0.67b1
+    # via opentelemetry-sdk
 orjson==3.13.0
     # via
     #   langgraph-checkpoint-postgres
@@ -446,6 +463,7 @@ packaging==25.0
     # via
     #   accelerate
     #   datasets
+    #   gunicorn
     #   huggingface-hub
     #   langchain-core
     #   langsmith
@@ -471,19 +489,20 @@ pillow==13.0.0
     #   docling-ibm-models
     #   docling-parse
     #   docling-slim
-    #   fastembed
     #   python-pptx
     #   rapidocr
     #   sentence-transformers
     #   torchvision
 playwright==1.66.0
-    # via -r requirements.txt
+    # via -r requirements-browser.txt
 pluggy==1.7.0
     # via
     #   docling-slim
     #   pytest
 polyfactory==3.5.0
     # via docling-slim
+prometheus-client==0.27.0
+    # via -r requirements.txt
 prompt-toolkit==3.0.53
     # via click-repl
 propcache==0.5.4
@@ -504,6 +523,7 @@ protobuf==7.37.0
     #   googleapis-common-protos
     #   grpcio-status
     #   onnxruntime
+    #   opentelemetry-proto
     #   proto-plus
 psutil==7.2.2
     # via
@@ -518,8 +538,6 @@ psycopg-binary==3.3.10 ; implementation_name != 'pypy'
     # via psycopg
 psycopg-pool==3.3.4
     # via langgraph-checkpoint-postgres
-py-rust-stemmers==0.1.8
-    # via fastembed
 pyarrow==26.0.1
     # via datasets
 pyasn1==0.6.5
@@ -623,8 +641,6 @@ pyyaml==6.0.5
     #   rapidocr
     #   transformers
     #   uvicorn
-rank-bm25==0.2.2
-    # via -r requirements.txt
 rapidocr==3.10.1
     # via docling-slim
 redis==5.3.1
@@ -642,13 +658,14 @@ requests==2.34.2
     #   datasets
     #   docling-core
     #   docling-slim
-    #   fastembed
     #   google-api-core
     #   google-auth
     #   google-genai
     #   huggingface-hub
     #   ir-datasets
     #   langsmith
+    #   opentelemetry-exporter-http-transport
+    #   opentelemetry-exporter-otlp-proto-http
     #   rapidocr
     #   requests-toolbelt
     #   transformers
@@ -724,9 +741,7 @@ tenacity==9.1.4
 threadpoolctl==3.8.0
     # via scikit-learn
 tokenizers==0.22.2
-    # via
-    #   fastembed
-    #   transformers
+    # via transformers
 torch==2.15.0
     # via
     #   accelerate
@@ -745,7 +760,6 @@ tqdm==4.70.1
     # via
     #   datasets
     #   docling-slim
-    #   fastembed
     #   huggingface-hub
     #   ir-datasets
     #   mpire
@@ -803,6 +817,9 @@ typing-extensions==4.16.0
     #   langsmith
     #   mypy
     #   opentelemetry-api
+    #   opentelemetry-exporter-otlp-proto-http
+    #   opentelemetry-sdk
+    #   opentelemetry-semantic-conventions
     #   polyfactory
     #   psycopg
     #   psycopg-pool
@@ -844,6 +861,10 @@ uuid-utils==0.20.0
     #   langchain-core
     #   langsmith
 uvicorn==0.57.0
+    # via
+    #   -r requirements.txt
+    #   uvicorn-worker
+uvicorn-worker==0.4.0
     # via -r requirements.txt
 uvloop==0.24.0 ; platform_python_implementation != 'PyPy' and sys_platform != 'cygwin' and sys_platform != 'win32'
     # via uvicorn
@@ -862,8 +883,6 @@ websockets==16.1.1
     #   google-genai
     #   langsmith
     #   uvicorn
-win32-setctime==1.2.1 ; sys_platform == 'win32'
-    # via loguru
 xlsxwriter==3.3.6
     # via python-pptx
 xxhash==4.1.0

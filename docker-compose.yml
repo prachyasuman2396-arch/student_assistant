@@ -51,6 +51,7 @@ services:
     build:
       context: .
       dockerfile: Dockerfile
+      target: api
     container_name: dental_assistant_migrate
     restart: "no"
     command: ["alembic", "upgrade", "head"]
@@ -66,6 +67,7 @@ services:
     build:
       context: .
       dockerfile: Dockerfile
+      target: api
     container_name: dental_assistant_api
     restart: unless-stopped
     depends_on:
@@ -82,12 +84,14 @@ services:
         required: false  # secrets are enforced by the ${VAR:?} interpolation above
     environment: *app-env
     volumes:
+      - models:/models
       - uploads:/app/uploads
 
   celery_worker:
     build:
       context: .
       dockerfile: Dockerfile
+      target: worker
     container_name: dental_assistant_celery_worker
     restart: unless-stopped
     command: celery -A app.workers.celery_app worker -Q ingestion,dlq --loglevel=info --concurrency=2
@@ -103,6 +107,7 @@ services:
         required: false  # secrets are enforced by the ${VAR:?} interpolation above
     environment: *app-env
     volumes:
+      - models:/models
       - uploads:/app/uploads
 
   # Memory consolidation: its own queue and worker, so hour-long jobs never delay ingestion.
@@ -110,6 +115,7 @@ services:
     build:
       context: .
       dockerfile: Dockerfile
+      target: worker
     container_name: dental_assistant_celery_consolidation
     restart: unless-stopped
     command: celery -A app.workers.celery_app worker -Q consolidation --loglevel=info --concurrency=1
@@ -124,6 +130,8 @@ services:
       - path: .env
         required: false  # secrets are enforced by the ${VAR:?} interpolation above
     environment: *app-env
+    volumes:
+      - models:/models
 
   # The scheduler. Run exactly one; each job also takes a Redis lock, so an accidental second
   # beat (or a manual trigger) cannot process the same events twice.
@@ -131,6 +139,7 @@ services:
     build:
       context: .
       dockerfile: Dockerfile
+      target: worker
     container_name: dental_assistant_celery_beat
     restart: unless-stopped
     command: celery -A app.workers.celery_app beat --loglevel=info --schedule /tmp/celerybeat-schedule
@@ -145,6 +154,7 @@ services:
     environment: *app-env
 
 volumes:
+  models:  # Hugging Face cache (BGE-M3, reranker), shared by the API and workers
   pgdata:
   redisdata:
   uploads:
