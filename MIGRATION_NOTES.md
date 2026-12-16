@@ -1,5 +1,51 @@
 # Migration Notes
 
+## Memory (Phase 5): one memory model
+
+Apply migration `011_retire_legacy_memory`. Then run `embed_missing` once (beat also runs it
+hourly) so backfilled memories get vectors:
+`celery -A app.workers.celery_app call app.workers.tasks.consolidation_job_task --args='["embed_missing"]'`.
+
+### Deprecation
+- `long_term_memories` and `episodic_memories` are **deprecated**: no longer read or written,
+  backfilled into `semantic_memories` / `episodic_events`, and marked with a table comment. They
+  will be dropped in the next release after this one (no earlier than 2027-03-01), following the
+  snapshot steps in "Cutover & Rollback" below. "Delete my data" already deletes their rows.
+- `MEMORY_DUAL_WRITE` is removed (it was never read).
+
+### Deployment
+- Two new compose services: `celery_beat` (run exactly one) and `celery_consolidation` (worker
+  for the new `consolidation` queue). Consolidation no longer runs on the ingestion queue.
+
+### API
+- `/api/v1/memories` now serves normalized semantic memories. Response shape is unchanged
+  (`topic` is the memory summary, `importance` is derived from confidence). Old type names
+  (`study_goal`, `saved_topic`, `revision_topic`) are still accepted on create.
+- New: `PATCH /memories/{id}`, `GET /memories/{tier}`, `DELETE /memories/{tier}/{id}`,
+  `DELETE /memories?confirm=delete-all-my-memories`.
+- **Deletes are permanent** (they used to deactivate in `/memory/*`); `/memory/semantic/{id}` and
+  `/memory/procedural/{id}` DELETE are kept as aliases.
+- Study: `POST /study/quizzes/{quiz_set_id}/attempts`, `POST /study/attempts/{id}/submit`,
+  `POST /study/flashcards/{id}/reviews`. Generated quiz questions and flashcards now include
+  `id` (and `quiz_set_id`) so they can be answered. Generating a quiz is no longer logged as
+  `quiz_completed`.
+
+### Behavior
+- Durable facts are found by a small classifier call (first-person messages only), not trigger
+  phrases; they start at confidence 0.6 and consolidation confirms or decays them.
+- Memory retrieval uses vectors and the reranker; unrelated memories are no longer injected.
+- Retention: episodic events are deleted after `EPISODIC_EVENT_RETENTION_DAYS` (365), archived
+  memories after `MEMORY_ARCHIVE_RETENTION_DAYS` (730).
+- Memory retrieval failures degrade to "no memory" with an error log, as before, but are now
+  logged at error level.
+
+### Code
+- Removed `MemoryRepository`, `EpisodicRepository`; use `MemoryService` (session factory),
+  `NormalizedMemoryUpdater`, `app.memory.admin`.
+- `DentalGraphNodes` no longer takes `profile_repo_factory` / `memory_repo_factory` /
+  `episodic_repo_factory`; pass `memory_service=MemoryService(router, session_factory=...)`.
+- Celery tasks use `app.db.session.task_sessionmaker()` (per-task engine).
+
 ## Web research worker (Phase 4): behavior changes
 
 No migration.
@@ -177,11 +223,13 @@ Apply migration `009_user_token_version` (`alembic upgrade head`) before deployi
 ## Phase 2: Idempotent Backfill (Completed — `007_backfill_normalized_memories`)
 - Backfilled existing `long_term_memories` → `semantic_memories` and `episodic_memories` → `episodic_events` using `ON CONFLICT (id) DO NOTHING`.
 
-## Phase 3: Dual-Write Phase (Active — `MEMORY_DUAL_WRITE=true`)
-- `MemoryService` writes to both legacy JSONB tables and normalized tables (`NormalizedMemoryUpdater`).
-- `MemoryService` / `NormalizedMemoryRetriever` reads from the new normalized tables when a DB session is present.
+## Phase 3: Dual-Write Phase (superseded)
+- This was documented but never implemented: `MEMORY_DUAL_WRITE` was not read anywhere. The
+  app wrote only the legacy tables. Phase 5 of the hardening plan replaced it with a cutover.
 
 ## Phase 4: Cutover & Rollback
-1. Set `MEMORY_DUAL_WRITE=false` once all production reads/writes are verified on normalized tables.
+0. Done in hardening Phase 5 (`011_retire_legacy_memory`): the app reads and writes only the
+   normalized tables; see "Memory (Phase 5)" at the top. Steps below remain for the table drop.
+1. ~~Set `MEMORY_DUAL_WRITE=false`~~ (the flag is removed).
 2. Run a final cutover migration (`drop_memory_jsonb_columns`) dropping deprecated `users.full_name`, `users.academic_level`, `messages.citations`, and `long_term_memories` after taking a snapshot backup (`CREATE TABLE _backup_long_term_memories AS SELECT * FROM long_term_memories`).
 3. Rollback restores deprecated columns from `_backup_long_term_memories` and re-enables `MEMORY_DUAL_WRITE=true`.

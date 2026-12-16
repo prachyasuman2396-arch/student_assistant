@@ -2,7 +2,7 @@
 
 A production-oriented, ChatGPT-like pedagogical study and research assistant designed specifically for dental students (BDS, DMD/DDS, dental residents, and postgraduates).
 
-The system features a **Planner–Orchestrator–Multi-Agent Architecture with Persistent Memory** using LangGraph, an intelligent dual-LLM router (Groq + Google Gemini), pgvector-backed semantic document RAG (using PyMuPDF), live scholarly biomedical research retrieval (NCBI PubMed & Europe PMC), active-recall study tools (MCQs and flashcards), and three-tier persistent memory (short-term thread checkpointing, semantic profile preferences, and episodic learning events).
+The system features a **Planner–Orchestrator–Multi-Agent Architecture with Persistent Memory** using LangGraph, an intelligent dual-LLM router (Groq + Google Gemini), pgvector-backed semantic document RAG (using PyMuPDF), live scholarly biomedical research retrieval (NCBI PubMed & Europe PMC), active-recall study tools (MCQs and flashcards), and normalized 4-tier memory (working, semantic, episodic and procedural, with scheduled consolidation, decay and archiving).
 
 ---
 
@@ -60,10 +60,10 @@ Student Query + Context
                           │
                           ▼
 ┌────────────────────────────────────────────────────────┐
-│                6. Memory Update Node                   │
-│  - Semantic Extractor: Discovers new goals/preferences │
-│  - Episodic Logger: Records study events & struggles   │
-│  - Strict tenant isolation & deduplication             │
+│     6. Memory Update (background, after the answer)    │
+│  - One episodic event per turn (NormalizedMemoryUpdater)│
+│  - Classifier proposes durable goals/preferences       │
+│  - Strict tenant isolation; consolidation dedups later │
 └─────────────────────────┬──────────────────────────────┘
                           │
                           ▼
@@ -148,7 +148,26 @@ erDiagram
 | Daily 03:00 | `knowledge_state_update` | Recompute per-topic mastery & trend from 7-day `quiz_responses` + `flashcard_reviews` |
 | Weekly Sun 04:00 | `procedural_extraction` | Mine recurring >=3-step patterns, insert inactive, activate only after backtest (>=3/5) |
 | Daily 05:00 | `archive_forgotten` | Move inactive memories >90d into `archived_semantic_memories` / `archived_procedural_memories` |
-| Daily 06:00 | `flashcard_review_consolidation` | Roll up 24h `flashcard_reviews` into compact summary `episodic_events` |
+| Daily 06:00 | `flashcard_review_consolidation` | Roll up new `flashcard_reviews` since the last rollup into one `episodic_events` row |
+| Hourly :30 | `embed_missing` | Embed semantic memories with no vector from the current model (backfills, model changes) |
+| Daily 07:00 | `retention` | Delete episodic events and archived memories past their retention period |
+
+Beat runs as its own compose service (`celery_beat`) and sends these to the `consolidation` queue,
+served by `celery_consolidation` (never the ingestion worker). Each job type takes a Redis lock,
+so overlapping runs are skipped, and runs user by user in separate transactions.
+
+### How memory is written and read
+- **Writes** go through `NormalizedMemoryUpdater` only: one `study_session` event per chat turn
+  (written after the response is sent), a candidate semantic memory when a small classifier
+  finds a durable fact in a first-person message, `quiz_completed` when a quiz is **answered**
+  (`POST /api/v1/study/attempts/{id}/submit`), and flashcard reviews
+  (`POST /api/v1/study/flashcards/{id}/reviews`). "Remember this" is `POST /api/v1/memories`.
+- **Reads** (`NormalizedMemoryRetriever`): style preferences apply to every answer; goals, facts
+  and knowledge state are found by pgvector similarity and kept only if the reranker judges them
+  relevant (`MEMORY_RERANK_MIN_SCORE`); similar past events are included.
+- **Student control**: `GET/POST/PATCH/DELETE /api/v1/memories`, `GET/DELETE /api/v1/memories/{tier}`
+  (episodic, procedural, archived) and `DELETE /api/v1/memories?confirm=delete-all-my-memories`
+  (every tier, the archives, web evidence and the retired legacy tables).
 
 ---
 

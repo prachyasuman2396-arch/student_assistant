@@ -117,3 +117,24 @@ Each entry names where it was found and which phase should own it.
 - **Real-network smoke test**: nothing runs the worker against live search and sites. Add an
   opt-in check (needs a search API key) for staging. Owner: **Phase 9**.
 
+## Found in Phase 5
+
+- **Drop the legacy memory tables** (`long_term_memories`, `episodic_memories`) and the other
+  deprecated columns in migration 012, no earlier than 2027-03-01. Owner: **release after next**.
+- **`episodic_event_embeddings` / `procedural_memory_embeddings` have no `embedding_model`
+  column** (only semantic memories do), so model identity is not enforced for them. Owner: with 012.
+- **The frontend has no "Remember this" button and no quiz-answering or flashcard-review UI.**
+  The API exists (`POST /memories`, `/study/quizzes/.../attempts`, `/study/attempts/.../submit`,
+  `/study/flashcards/.../reviews`); the chat UI still shows generated items as text.
+  Owner: **Phase 6** (frontend), which also needs a Node toolchain to build and type-check.
+- **The memory classifier is an LLM call per first-person message** (small model, background).
+  If cost matters, replace it with a local classifier trained on logged decisions. Owner: Phase 8.
+- **Calibration is small**: the memory reranker threshold was set from 12 hand-written pairs.
+  Add a labelled memory-relevance set to the evaluation suite. Owner: **Phase 8**.
+- **`episodic_to_semantic` and other consolidation jobs call the LLM per user**; the runner
+  processes users sequentially. With many users, fan out per-user Celery tasks. Owner: Phase 7.
+- **Account deletion**: "delete my data" covers memory; a full account deletion (conversations,
+  documents, quiz history, uploads on disk) is not implemented. Owner: **Phase 9** (privacy).
+- **Spaced repetition is a simple multiplier rule**, not FSRS; `retrievability` is not modelled.
+  Owner: product decision.
+
