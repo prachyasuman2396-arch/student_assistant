@@ -24,6 +24,20 @@ _PII_PATTERNS = [
 ]
 
 
+def _parses_as_html(html: str) -> bool:
+    """True if a tolerant (browser-like) parse finds an element tree with a body."""
+    if not html or "<" not in html:
+        return False
+    try:
+        import lxml.html
+
+        doc = lxml.html.document_fromstring(html)
+    except Exception:  # lxml raises on empty/whitespace-only or binary input
+        return False
+    body = doc.find("body")
+    return body is not None and (len(body) > 0 or bool((body.text or "").strip()))
+
+
 class ValidationRejectedError(ValueError):
     def __init__(self, layer: str, reason: str):
         self.layer = layer
@@ -103,8 +117,8 @@ def scrub_pii(text: str) -> Tuple[str, int]:
 class WebValidator:
     """
     7-Layer Web Content Validation Pipeline:
-      a. Syntactic (HTML parseable, charset-normalizer, >= 1KB extracted text)
-      b. Extraction (trafilatura main content)
+      a. Syntactic (tolerant HTML5 parse after charset normalization)
+      b. Extraction (trafilatura main content, >= 1KB, else rejected as thin)
       c. Credibility (allowlists, blocklists, score >= 3.0)
       d. Relevance (bge-m3 cosine >= 0.55)
       e. Freshness (reject news/guidelines > 18 months old)
@@ -138,24 +152,20 @@ class WebValidator:
         # Strip hidden elements / comments / zero-width chars before parsing
         clean_html = strip_html_hidden_and_blobs(normalized_html)
 
-        # (a) SYNTACTIC
-        try:
-            from lxml import etree
-            parser = etree.HTMLParser(recover=False)
-            etree.fromstring(clean_html.encode("utf-8"), parser=parser)
-        except ImportError:
-            pass
-        except Exception as syn_err:
+        # (a) SYNTACTIC: tolerant parse, as browsers do. A strict parser (lxml recover=False)
+        # rejected HTML5 sectioning elements (<main>, <article>, <nav>, ...) and so nearly
+        # every real page. Only input that is not an HTML document at all is rejected here.
+        if not _parses_as_html(clean_html):
             WEB_METRICS.web_fetch_rejections_total["syntactic"] += 1
-            raise ValidationRejectedError("syntactic", f"Unparseable HTML: {syn_err}")
+            raise ValidationRejectedError("syntactic", "Not an HTML document (no parseable elements).")
 
-        # (b) EXTRACTION
+        # (b) EXTRACTION: parseability is judged by what can be extracted.
         main_content = extract_main_content(clean_html)
         if not main_content or len(main_content.encode("utf-8")) < 1024:
-            WEB_METRICS.web_fetch_rejections_total["syntactic_or_extraction"] += 1
+            WEB_METRICS.web_fetch_rejections_total["extraction"] += 1
             raise ValidationRejectedError(
-                "syntactic",
-                "Extracted main content is empty or < 1KB (likely error or thin page).",
+                "extraction",
+                "Extracted main content is empty or < 1KB (error page, app shell or thin page).",
             )
 
         # (c) CREDIBILITY

@@ -16,14 +16,8 @@ from app.research.web.validator import WebValidator
 from app.research.web.worker import WebWorker
 
 
-XFAIL_HTML5 = pytest.mark.xfail(
-    strict=True,
-    reason="Known bug, fixed in Phase 4.1: validator parses with lxml recover=False and rejects HTML5 tags "
-    "(<main>, <article>, ...). See docs/FOLLOWUPS.md.",
-)
 
 
-@XFAIL_HTML5
 @pytest.mark.asyncio
 async def test_end_to_end_study_graph_with_web_worker():
 

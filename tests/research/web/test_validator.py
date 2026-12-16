@@ -12,11 +12,6 @@ from app.research.web.schemas import FetchedPage
 from app.research.web.validator import ValidationRejectedError, WebValidator
 
 
-XFAIL_HTML5 = pytest.mark.xfail(
-    strict=True,
-    reason="Known bug, fixed in Phase 4.1: validator parses with lxml recover=False and rejects HTML5 tags "
-    "(<main>, <article>, ...). See docs/FOLLOWUPS.md.",
-)
 
 
 def _make_html(body_text: str, title: str = "ADA Clinical Guideline", date_iso: str = "") -> str:
@@ -34,7 +29,7 @@ async def test_validator_rejects_thin_error_page():
     page = _make_page("https://www.ada.org/404", "<html><body>404 Not Found</body></html>")
     with pytest.raises(ValidationRejectedError) as exc:
         await validator.validate(page, query="dental caries", user_id="u1")
-    assert exc.value.layer == "syntactic"
+    assert exc.value.layer == "extraction"
 
 
 @pytest.mark.asyncio
@@ -64,7 +59,6 @@ async def test_fetcher_triggers_playwright_fallback_for_js_spa(monkeypatch):
     assert "Rendered dental guideline content." in page.raw_html
 
 
-@XFAIL_HTML5
 @pytest.mark.asyncio
 async def test_validator_rejects_misinformation_blocklist_domain():
     scorer = CredibilityScorer(rdap_lookup=lambda d: 5.0)
@@ -76,7 +70,6 @@ async def test_validator_rejects_misinformation_blocklist_domain():
     assert exc.value.layer == "credibility"
 
 
-@XFAIL_HTML5
 @pytest.mark.asyncio
 async def test_validator_rejects_off_topic_low_relevance():
     async def age(_d):
@@ -89,7 +82,6 @@ async def test_validator_rejects_off_topic_low_relevance():
     assert exc.value.layer == "relevance"
 
 
-@XFAIL_HTML5
 @pytest.mark.asyncio
 async def test_validator_rejects_stale_guideline_over_18_months():
     async def age(_d):
@@ -103,7 +95,6 @@ async def test_validator_rejects_stale_guideline_over_18_months():
     assert exc.value.layer == "freshness"
 
 
-@XFAIL_HTML5
 @pytest.mark.asyncio
 async def test_validator_rejects_prompt_injection_and_logs_security_event():
     async def age(_d):
@@ -116,7 +107,6 @@ async def test_validator_rejects_prompt_injection_and_logs_security_event():
     assert exc.value.layer == "sanitization"
 
 
-@XFAIL_HTML5
 @pytest.mark.asyncio
 async def test_validator_rejects_pii_heavy_case_report():
     async def age(_d):
