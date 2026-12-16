@@ -31,4 +31,14 @@ CELERY_BEAT_SCHEDULE = {
         "schedule": crontab(hour=6, minute=0),  # Daily 06:00
         "args": ("flashcard_review_consolidation",),
     },
+    "consolidation-embed-missing-hourly": {
+        "task": "app.workers.tasks.consolidation_job_task",
+        "schedule": crontab(minute=30),  # Every hour at :30
+        "args": ("embed_missing",),
+    },
+    "memory-retention-daily": {
+        "task": "app.workers.tasks.consolidation_job_task",
+        "schedule": crontab(hour=7, minute=0),  # Daily 07:00
+        "args": ("retention",),
+    },
 }

@@ -235,6 +235,8 @@ class Settings(BaseSettings):
     TAU_KNOWLEDGE_STATE: float = 30.0
     TAU_PROFILE_FACT: float = 365.0
     CONSOLIDATION_HOURLY_USER_CAP: int = 50
+    # A consolidation job type runs at most once at a time; the lock expires after this.
+    CONSOLIDATION_LOCK_TTL_SECONDS: int = 3600
     PROCEDURAL_MIN_SUPPORT: int = 3
     PROCEDURAL_BACKTEST_WINDOW: int = 5
     PROCEDURAL_BACKTEST_PASS: int = 3

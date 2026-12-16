@@ -12,10 +12,10 @@ def dead_letter_handler(doc_id: str, user_id: str, error_payload: Dict[str, Any]
 
 
 async def _run_async_ingestion(document_id: str, user_id: str) -> Dict[str, Any]:
-    from app.db.session import AsyncSessionLocal
+    from app.db.session import task_sessionmaker
     from app.documents.ingestion_service import IngestionService
 
-    async with AsyncSessionLocal() as session:
+    async with task_sessionmaker() as maker, maker() as session:
         service = IngestionService(session)
         doc = await service.run_ingestion_pipeline(document_id=document_id, user_id=user_id)
         return {
@@ -59,35 +59,26 @@ def ingest_document_task(self, document_id: str, user_id: str) -> Dict[str, Any]
 
 
 @celery_app.task(name="app.workers.tasks.consolidation_job_task")
-def consolidation_job_task(job_type: str, user_id: str | None = None) -> Dict[str, Any]:
-    """Celery Beat entrypoint for scheduled memory consolidation jobs."""
-    async def _run():
-        from app.db.session import AsyncSessionLocal
-        from app.memory.consolidation.jobs import (
-            run_archive_forgotten,
-            run_episodic_to_semantic,
-            run_flashcard_review_consolidation,
-            run_knowledge_state_update,
-            run_procedural_extraction,
-            run_semantic_decay_and_dedup,
-        )
-        dispatch = {
-            "episodic_to_semantic": run_episodic_to_semantic,
-            "semantic_decay_dedup": run_semantic_decay_and_dedup,
-            "knowledge_state_update": run_knowledge_state_update,
-            "procedural_extraction": run_procedural_extraction,
-            "archive_forgotten": run_archive_forgotten,
-            "flashcard_review_consolidation": run_flashcard_review_consolidation,
-        }
-        fn = dispatch[job_type]
-        async with AsyncSessionLocal() as session:
-            job = await fn(session=session, user_id=user_id)
-            return {
-                "id": job.id,
-                "job_type": job.job_type,
-                "status": job.status,
-                "input_count": job.input_count,
-                "output_count": job.output_count,
-            }
+def consolidation_job_task(job_type: str, user_id: str | None = None, now_iso: str | None = None) -> Dict[str, Any]:
+    """Celery Beat entrypoint (queue 'consolidation'): one job type for every user with memory,
+    under a Redis lock. ``now_iso`` replays a run as of a past/future time (backfills, tests)."""
+    async def _run() -> Dict[str, Any]:
+        from datetime import datetime
+
+        import redis.asyncio as redis
+
+        from app.core.config import settings
+        from app.db.session import task_sessionmaker
+        from app.memory.consolidation.runner import run_consolidation
+
+        client = redis.from_url(settings.REDIS_URL, socket_timeout=5, socket_connect_timeout=5)
+        try:
+            async with task_sessionmaker() as maker:
+                return await run_consolidation(
+                    job_type, redis=client, session_factory=maker, user_id=user_id,
+                    now=datetime.fromisoformat(now_iso) if now_iso else None,
+                )
+        finally:
+            await client.aclose()
 
     return asyncio.run(_run())

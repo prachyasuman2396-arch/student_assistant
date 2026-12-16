@@ -11,6 +11,7 @@ celery_app = Celery(
 
 default_exchange = Exchange("ingestion", type="direct")
 dlq_exchange = Exchange("ingestion_dlq", type="direct")
+consolidation_exchange = Exchange("consolidation", type="direct")
 
 celery_app.conf.update(
     task_serializer="json",
@@ -23,6 +24,8 @@ celery_app.conf.update(
     task_queues=(
         Queue("ingestion", exchange=default_exchange, routing_key="ingestion"),
         Queue("dlq", exchange=dlq_exchange, routing_key="dlq"),
+        # Memory consolidation has its own worker so long jobs never delay document ingestion.
+        Queue("consolidation", exchange=consolidation_exchange, routing_key="consolidation"),
     ),
     task_default_queue="ingestion",
     task_default_exchange="ingestion",
@@ -30,7 +33,7 @@ celery_app.conf.update(
     task_routes={
         "app.workers.tasks.ingest_document_task": {"queue": "ingestion"},
         "app.workers.tasks.dead_letter_handler": {"queue": "dlq"},
-        "app.workers.tasks.consolidation_job_task": {"queue": "ingestion"},
+        "app.workers.tasks.consolidation_job_task": {"queue": "consolidation"},
     },
     beat_schedule=CELERY_BEAT_SCHEDULE,
 )

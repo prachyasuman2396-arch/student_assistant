@@ -119,6 +119,25 @@ async def _finish_job(
     return job
 
 
+async def _last_done_started_at(session: AsyncSession, job_type: str, user_id: Optional[str],
+                                exclude_id: str) -> Optional[datetime]:
+    stmt = (
+        select(ConsolidationJob.started_at)
+        .where(and_(
+            ConsolidationJob.job_type == job_type,
+            ConsolidationJob.status == "done",
+            ConsolidationJob.id != exclude_id,
+            ConsolidationJob.user_id == user_id if user_id else ConsolidationJob.user_id.is_(None),
+        ))
+        .order_by(ConsolidationJob.started_at.desc())
+        .limit(1)
+    )
+    value = (await session.execute(stmt)).scalar_one_or_none()
+    if value is not None and value.tzinfo is None:
+        value = value.replace(tzinfo=timezone.utc)
+    return value
+
+
 @traceable(name="consolidation:episodic_to_semantic", run_type="chain")
 async def run_episodic_to_semantic(
     session: AsyncSession,
@@ -736,7 +755,13 @@ async def run_flashcard_review_consolidation(
     cutoff = ref_now - timedelta(hours=24)
 
     try:
-        stmt = select(FlashcardReview).where(FlashcardReview.reviewed_at >= cutoff)
+        # Idempotent: only reviews after the previous successful rollup for this user are
+        # summarized, so a second run the same day adds nothing.
+        last = await _last_done_started_at(session, "flashcard_review_consolidation", user_id, job.id)
+        if last is not None and last > cutoff:
+            cutoff = last
+        stmt = select(FlashcardReview).where(and_(FlashcardReview.reviewed_at >= cutoff,
+                                                  FlashcardReview.reviewed_at <= ref_now))
         if user_id:
             stmt = stmt.where(FlashcardReview.user_id == user_id)
         reviews = list((await session.execute(stmt)).scalars().all())

@@ -6,8 +6,10 @@ and every caller uses ``get_embedder()`` / ``get_reranker()``. Inference is CPU-
 runs through ``run_model`` in a thread pool bounded by MODEL_MAX_THREADS, keeping the
 event loop free and memory flat under concurrency.
 """
+import asyncio
 import threading
 import time
+import weakref
 from typing import Any, Callable, Dict, Optional, TypeVar
 
 import anyio
@@ -23,7 +25,9 @@ T = TypeVar("T")
 _lock = threading.Lock()
 _embedder: Optional[BgeM3Embedder] = None
 _reranker: Optional[BgeReranker] = None
-_limiter: Optional[anyio.CapacityLimiter] = None
+# One limiter per event loop: Celery tasks run each coroutine in a fresh loop (asyncio.run)
+# and a limiter must not be shared across loops.
+_limiters: "weakref.WeakKeyDictionary[Any, anyio.CapacityLimiter]" = weakref.WeakKeyDictionary()
 _status: Dict[str, Any] = {"ready": False, "error": None, "load_seconds": None}
 
 
@@ -46,11 +50,12 @@ def get_reranker() -> BgeReranker:
 
 
 def _get_limiter() -> anyio.CapacityLimiter:
-    # Created lazily: a CapacityLimiter must be created inside a running event loop.
-    global _limiter
-    if _limiter is None:
-        _limiter = anyio.CapacityLimiter(settings.MODEL_MAX_THREADS)
-    return _limiter
+    loop = asyncio.get_running_loop()
+    limiter = _limiters.get(loop)
+    if limiter is None:
+        limiter = anyio.CapacityLimiter(settings.MODEL_MAX_THREADS)
+        _limiters[loop] = limiter
+    return limiter
 
 
 async def run_model(fn: Callable[..., T], *args: Any) -> T:

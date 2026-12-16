@@ -84,6 +84,41 @@ services:
     volumes:
       - uploads:/app/uploads
 
+  # Memory consolidation: its own queue and worker, so hour-long jobs never delay ingestion.
+  celery_consolidation:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: dental_assistant_celery_consolidation
+    restart: unless-stopped
+    command: celery -A app.workers.celery_app worker -Q consolidation --loglevel=info --concurrency=1
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    env_file:
+      - path: .env
+        required: false  # secrets are enforced by the ${VAR:?} interpolation above
+    environment: *app-env
+
+  # The scheduler. Run exactly one; each job also takes a Redis lock, so an accidental second
+  # beat (or a manual trigger) cannot process the same events twice.
+  celery_beat:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: dental_assistant_celery_beat
+    restart: unless-stopped
+    command: celery -A app.workers.celery_app beat --loglevel=info --schedule /tmp/celerybeat-schedule
+    depends_on:
+      redis:
+        condition: service_healthy
+    env_file:
+      - path: .env
+        required: false  # secrets are enforced by the ${VAR:?} interpolation above
+    environment: *app-env
+
 volumes:
   pgdata:
   redisdata:
