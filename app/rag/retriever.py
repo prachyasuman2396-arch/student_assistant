@@ -107,6 +107,12 @@ class HybridRAGRetriever:
     async def _encode_query(self, query: str) -> List[float]:
         return await self.embedder.aembed_query(query)
 
+    async def _release(self, session: AsyncSession) -> None:
+        """Return a leg's own session (and its connection) to the pool as soon as the query
+        is done, instead of holding it until the request ends. A shared session is left open."""
+        if self.session_factory is not None:
+            await session.close()
+
     async def _check_embedding_models(
         self, session: AsyncSession, user_id: str, doc_ids: Optional[List[str]]
     ) -> None:
@@ -139,7 +145,15 @@ class HybridRAGRetriever:
             return []
 
         session = self._leg_session()
-        await self._check_embedding_models(session, user_id, doc_ids)
+        try:
+            await self._check_embedding_models(session, user_id, doc_ids)
+            return await self._dense_query(session, query_dense, user_id, doc_ids, top_k)
+        finally:
+            await self._release(session)
+
+    async def _dense_query(
+        self, session: AsyncSession, query_dense: List[float], user_id: str, doc_ids: Optional[List[str]], top_k: int
+    ) -> List[HybridRetrievedChunk]:
         cosine_dist = DocumentChunk.dense_embedding.cosine_distance(query_dense)
         stmt = (
             select(
@@ -205,7 +219,11 @@ class HybridRAGRetriever:
 
         stmt = stmt.order_by(ts_rank.desc()).limit(top_k)
 
-        rows = (await self._leg_session().execute(stmt)).all()
+        session = self._leg_session()
+        try:
+            rows = (await session.execute(stmt)).all()
+        finally:
+            await self._release(session)
         out: List[HybridRetrievedChunk] = []
         for chunk_obj, filename, text_rank in rows:
             out.append(self._to_hybrid_chunk(chunk_obj, filename, score=float(text_rank or 0.0)))

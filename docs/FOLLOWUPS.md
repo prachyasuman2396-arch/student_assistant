@@ -95,4 +95,10 @@ Each entry names where it was found and which phase should own it.
   cache into the image. Owner: **Phase 7** (Docker / packaging).
 - **Documents embedded by the old silent hash fallback** are indistinguishable from real ones.
   A one-off script could re-embed a sample and compare. Owner: **Phase 4**.
+- **Retrieval is CPU-bound and serialized per model.** On a laptop CPU one search takes ~0.9 s
+  (p95 2.7 s) and throughput is ~1 search/s: at 10 concurrent searches p95 latency is ~9.5 s
+  (`evaluation/results/retrieval_benchmark.json`). Each model now runs one inference at a time
+  because HF fast tokenizers are not thread-safe. Options: GPU, ONNX/int8 weights, request
+  batching, a separate embedding/rerank service with several replicas, or reranking fewer than
+  20 candidates. Owner: **Phase 7** (deployment sizing) with a decision on hardware.
 

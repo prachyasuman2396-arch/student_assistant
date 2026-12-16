@@ -63,7 +63,8 @@ def _load_all() -> None:
     get_reranker().load()
     # One real inference each, so the first request does not pay for lazy initialization.
     get_embedder().encode_batch(["warm-up"])
-    get_reranker().score("warm-up", ["warm-up passage"])
+    if get_reranker().backend == "model":
+        get_reranker().score("warm-up", ["warm-up passage"])
 
 
 async def warm_up_models() -> None:

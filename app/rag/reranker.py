@@ -112,6 +112,7 @@ class BgeReranker:
         self._st_cross: Any = None
         self._lexical = CrossEncoderReranker(model_name=self.model_name)
         self._load_lock = threading.Lock()
+        self._infer_lock = threading.Lock()  # HF tokenizers are not thread-safe
 
     @property
     def loaded(self) -> bool:
@@ -144,13 +145,17 @@ class BgeReranker:
         """Synchronous, CPU-bound relevance scores in [0, 1], one per passage."""
         if not passages:
             return []
+        if self.backend != "model":
+            raise RerankerModelError("score() needs RERANK_BACKEND=model; the lexical backend only reranks.")
         if not self.loaded:
             self.load()
         pairs = [[query, p] for p in passages]
         if self._reranker is not None:
-            raw = self._reranker.compute_score(pairs, normalize=True)
+            with self._infer_lock:
+                raw = self._reranker.compute_score(pairs, normalize=True)
             return [float(raw)] if isinstance(raw, (int, float)) else [float(x) for x in raw]
-        logits = self._st_cross.predict(pairs)
+        with self._infer_lock:
+            logits = self._st_cross.predict(pairs)
         return [1.0 / (1.0 + math.exp(-float(x))) for x in logits]
 
     async def rerank(

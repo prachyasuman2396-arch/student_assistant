@@ -1,0 +1,33 @@
+{
+  "quality": {
+    "recall_at_5": 1.0,
+    "target": 0.9,
+    "queries": 23,
+    "missed": [],
+    "unanswerable_gated": "6/6",
+    "rerank_min_score": 0.01,
+    "latency_ms": {
+      "p50": 861.2,
+      "p95": 2681.7,
+      "max": 3087.9
+    },
+    "embed_model": "BAAI/bge-m3",
+    "rerank_model": "BAAI/bge-reranker-v2-m3"
+  },
+  "load": {
+    "requests": 100,
+    "concurrency": 10,
+    "rss_mb_samples": [
+      924.7,
+      921.3,
+      921.4,
+      921.6,
+      921.7
+    ],
+    "rss_growth_mb": -3.0,
+    "latency_ms": {
+      "p50": 8749.8,
+      "p95": 9489.7
+    }
+  }
+}

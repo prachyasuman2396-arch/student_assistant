@@ -42,3 +42,8 @@ written to `evaluation/results/retrieval_benchmark.json`.
 
 `RERANK_MIN_SCORE=0.01` was calibrated on that corpus: unanswerable questions scored at most
 0.0009, the weakest relevant passage 0.077.
+
+Last run (laptop CPU, 2026-12-16): recall@5 1.0 on 23 queries, 6/6 unanswerable questions gated,
+single-request latency p50 0.86 s / p95 2.7 s; 100 requests at concurrency 10: RSS flat
+(925 → 922 MB), p95 9.5 s (queueing behind per-model inference).
+

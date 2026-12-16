@@ -230,6 +230,9 @@ class BgeM3Embedder:
         self._flag_model: Any = None
         self._st_model: Any = None
         self._load_lock = threading.Lock()
+        # One inference at a time per model: HF fast tokenizers are not thread-safe
+        # ("Already borrowed"). Embedder and reranker still run in parallel with each other.
+        self._infer_lock = threading.Lock()
 
     @property
     def model_id(self) -> str:
@@ -304,17 +307,19 @@ class BgeM3Embedder:
         if not self.loaded:
             self.load()
         if self._flag_model is not None:
-            out = self._flag_model.encode(
-                texts,
-                batch_size=self.batch_size,
-                return_dense=True,
-                return_sparse=True,
-                return_colbert_vecs=False,
-            )
+            with self._infer_lock:
+                out = self._flag_model.encode(
+                    texts,
+                    batch_size=self.batch_size,
+                    return_dense=True,
+                    return_sparse=True,
+                    return_colbert_vecs=False,
+                )
             dense = [vec.tolist() for vec in out["dense_vecs"]]
             sparse = [{int(k): float(v) for k, v in lw.items()} for lw in out["lexical_weights"]]
             return dense, sparse
-        dense_np = self._st_model.encode(texts, batch_size=self.batch_size, normalize_embeddings=True)
+        with self._infer_lock:
+            dense_np = self._st_model.encode(texts, batch_size=self.batch_size, normalize_embeddings=True)
         return [v.tolist() for v in dense_np], [self._compute_lexical_sparse(t) for t in texts]
 
     @traceable(name="bge_m3_encode_query", run_type="embedding")
