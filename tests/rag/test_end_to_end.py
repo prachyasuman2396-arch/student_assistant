@@ -79,20 +79,18 @@ async def test_upload_returns_202_and_pipeline_produces_ready_chunks(tmp_path):
     svc.repo = MagicMock()
     svc.repo.get_by_id = AsyncMock(return_value=queued_doc)
     svc.repo.update_status = AsyncMock(return_value=queued_doc)
-    svc.repo.add_chunks = AsyncMock()
+    svc.repo.replace_chunks_and_mark_ready = AsyncMock(return_value=queued_doc)
 
     await svc.run_ingestion_pipeline(document_id="doc-e2e-1", user_id=user.id)
 
-    svc.repo.add_chunks.assert_called_once()
-    inserted_chunks = svc.repo.add_chunks.call_args.args[0]
+    store = svc.repo.replace_chunks_and_mark_ready
+    store.assert_awaited_once()
+    inserted_chunks = store.await_args.kwargs["chunks"]
     assert len(inserted_chunks) >= 2
     assert all(len(c.dense_embedding) == 1024 for c in inserted_chunks)
     assert all(c.user_id == user.id for c in inserted_chunks)
-
-    final_status_call = svc.repo.update_status.call_args_list[-1]
-    assert final_status_call.kwargs["status"] == "ready"
-    assert final_status_call.kwargs["page_count"] == 2
-    assert final_status_call.kwargs["triage_summary"]["pymupdf"] == 2
+    assert store.await_args.kwargs["page_count"] == 2
+    assert store.await_args.kwargs["triage_summary"]["pymupdf"] == 2
 
     # Query retriever and verify top-5 citation formatting
     retriever = HybridRAGRetriever(session=mock_db, min_relevance=0.0)

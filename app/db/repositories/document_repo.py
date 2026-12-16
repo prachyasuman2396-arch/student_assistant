@@ -1,6 +1,7 @@
 from typing import List, Optional
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select, desc, and_
+from sqlalchemy import delete as sa_delete
 from app.db.models.document import Document
 from app.db.models.chunk import DocumentChunk
 
@@ -113,9 +114,32 @@ class DocumentRepository:
         await self.session.commit()
         return True
 
-    async def add_chunks(self, chunks: List[DocumentChunk]) -> None:
+    async def replace_chunks_and_mark_ready(
+        self,
+        document_id: str,
+        chunks: List[DocumentChunk],
+        page_count: int,
+        triage_summary: Optional[dict] = None,
+    ) -> Optional[Document]:
+        """Atomically replace a document's chunks and mark it ready. Returns None (and stores
+        nothing) if the document was deleted meanwhile."""
+        doc = (await self.session.execute(
+            select(Document).where(Document.id == document_id).with_for_update()
+        )).scalar_one_or_none()
+        if doc is None:
+            await self.session.rollback()
+            return None
+        await self.session.execute(sa_delete(DocumentChunk).where(DocumentChunk.document_id == document_id))
         self.session.add_all(chunks)
+        doc.status = "ready"
+        doc.page_count = page_count
+        doc.chunk_count = len(chunks)
+        doc.error_message = None
+        if triage_summary is not None:
+            doc.triage_summary = triage_summary
         await self.session.commit()
+        await self.session.refresh(doc)
+        return doc
 
     async def get_chunks_by_document(self, document_id: str, user_id: str) -> List[DocumentChunk]:
         stmt = (

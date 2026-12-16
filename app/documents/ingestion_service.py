@@ -34,6 +34,14 @@ class UploadStorage:
         return dest_path
 
 
+CHUNK_ID_NAMESPACE = uuid.UUID("5b1e9d0c-1b5f-4d6a-9a0e-6f1c2d3e4f50")
+
+
+def chunk_id_for(document_id: str, page_number: int, index: int) -> str:
+    """Deterministic chunk id: the same document, page and position always map to the same id."""
+    return str(uuid.uuid5(CHUNK_ID_NAMESPACE, f"{document_id}:{page_number}:{index}"))
+
+
 class IngestionService:
     """
     Production async ingestion service:
@@ -172,7 +180,7 @@ class IngestionService:
             for idx, ec in enumerate(embedded_chunks):
                 orm_chunks.append(
                     DocumentChunk(
-                        id=ec.chunk_id,
+                        id=chunk_id_for(doc.id, ec.page_number, idx),
                         document_id=doc.id,
                         user_id=user_id,
                         chunk_index=idx,
@@ -202,16 +210,17 @@ class IngestionService:
                     )
                 )
 
-            if orm_chunks:
-                await self.repo.add_chunks(orm_chunks)
-
-            updated = await self.repo.update_status(
+            # One transaction: replace whatever an earlier (partial or complete) run stored,
+            # then mark the document ready. A retry never duplicates chunks.
+            updated = await self.repo.replace_chunks_and_mark_ready(
                 document_id=doc.id,
-                status="ready",
+                chunks=orm_chunks,
                 page_count=triage_res.total_pages,
-                chunk_count=len(orm_chunks),
                 triage_summary=triage_res.triage_summary,
             )
+            if updated is None:
+                logger.info(f"Document {doc.id} was deleted during ingestion; its chunks were not stored.")
+                return doc
             logger.info(
                 f"Document {doc.id} ready: {triage_res.total_pages} pages, "
                 f"{len(orm_chunks)} chunks, triage={triage_res.triage_summary}"
