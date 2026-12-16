@@ -7,6 +7,7 @@ from app.db.models.user import User
 from app.db.repositories.user_repo import UserRepository
 from app.core.security import decode_access_token
 from app.core.config import settings
+from app.core.request_context import set_log_user
 
 security_scheme = HTTPBearer(auto_error=False)
 
@@ -45,6 +46,7 @@ async def get_current_user(
             headers={"WWW-Authenticate": "Bearer"},
         )
 
+    set_log_user(user.id if user else None)
     return user
 
 
@@ -68,4 +70,5 @@ async def get_chat_user(
             detail="Please sign in to use the assistant.",
             headers={"WWW-Authenticate": "Bearer"},
         )
+    set_log_user(user.id if user else None)
     return user

@@ -23,6 +23,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from starlette.background import BackgroundTask
 
 from app.api.dependencies import get_chat_user
+from app.core import telemetry
 from app.core.budget import BudgetExceededError, request_budget
 from app.core.config import settings
 from app.core.logging import logger
@@ -154,6 +155,7 @@ async def stream_until_disconnect(
             except asyncio.TimeoutError:
                 if await is_disconnected():
                     STREAM_METRICS["cancelled_on_disconnect"] += 1
+                    telemetry.record_answer("cancelled")
                     logger.info(f"Client disconnected; cancelling the turn request_id={get_request_id()}")
                     return
                 continue
@@ -239,9 +241,12 @@ async def chat_endpoint(
     }
     turn: Dict[str, Any] = {}  # filled when the graph finishes; read by the background task
 
-    async def finish(turn_state: Dict[str, Any]) -> float:
+    async def finish(turn_state: Dict[str, Any], cost_usd: float = 0.0) -> float:
         latency_ms = (time.perf_counter() - start_time) * 1000.0
         turn["state"] = turn_state
+        telemetry.CHAT_TURN_LATENCY.labels(stream=str(req.stream).lower()).observe(latency_ms / 1000.0)
+        telemetry.CHAT_TURN_COST.observe(cost_usd)
+        telemetry.record_answer(telemetry.classify_answer(turn_state))
         if is_authenticated:
             await _save_assistant_message(conversation_id, turn_state, latency_ms)
         return latency_ms
@@ -263,7 +268,7 @@ async def chat_endpoint(
                                     yield _sse("status", {k: v for k, v in ev.items() if k != "type"})
                     finally:
                         await charge_daily_tokens(store, budget_key, budget.used)
-                latency_ms = await finish(final)
+                latency_ms = await finish(final, budget.cost_usd)
                 yield _sse("citation", {"citations": final.get("citations", {})})
                 yield _sse("message_end", {
                     "conversation_id": conversation_id,
@@ -274,6 +279,7 @@ async def chat_endpoint(
                     "citations": final.get("citations", {}),
                 })
             except BudgetExceededError:
+                telemetry.record_answer("refused")
                 yield _sse("error", {"error": BUDGET_EXCEEDED_MESSAGE, "request_id": get_request_id()})
             except Exception as e:
                 logger.error(f"Streaming chat failed request_id={get_request_id()}: {e!r}", exc_info=True)
@@ -301,12 +307,13 @@ async def chat_endpoint(
             finally:
                 await charge_daily_tokens(store, budget_key, budget.used)
     except BudgetExceededError:
+        telemetry.record_answer("refused")
         raise HTTPException(status_code=429, detail=BUDGET_EXCEEDED_MESSAGE)
     except Exception as e:
         logger.error(f"Graph execution failed request_id={get_request_id()}: {e!r}", exc_info=True)
         raise HTTPException(status_code=500, detail=public_error_detail())
 
-    latency_ms = await finish(final_state)
+    latency_ms = await finish(final_state, budget.cost_usd)
     background_tasks.add_task(remember_turn, runtime, final_state, store, budget_key)
     return ChatResponse(
         conversation_id=conversation_id,

@@ -1,21 +1,42 @@
 """Request IDs: generated or accepted per request, echoed in X-Request-ID and in
 every client-facing error, and attached to server-side logs. Clients get the ID;
 details stay in the logs."""
+import hashlib
+import hmac
 import json
 import re
+import time
 import uuid
 from contextvars import ContextVar
+from typing import Optional
 
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 REQUEST_ID_HEADER = "x-request-id"
 _SAFE_ID = re.compile(r"^[A-Za-z0-9._-]{8,64}$")
 _request_id: ContextVar[str] = ContextVar("request_id", default="")
+request_id_var = _request_id
+_log_user: ContextVar[Optional[str]] = ContextVar("log_user", default=None)
 
 GENERIC_ERROR_MESSAGE = (
     "Something went wrong on our side. Please try again; if it keeps happening, "
     "contact support with the request ID."
 )
+
+
+def set_log_user(user_id: Optional[str]) -> None:
+    """Attach the current user to this request's logs as a keyed hash (never the raw id)."""
+    if not user_id:
+        _log_user.set(None)
+        return
+    from app.core.config import settings
+
+    digest = hmac.new(settings.JWT_SECRET_KEY.encode(), user_id.encode(), hashlib.sha256).hexdigest()
+    _log_user.set(digest[:16])
+
+
+def current_log_user() -> Optional[str]:
+    return _log_user.get()
 
 
 def get_request_id() -> str:
@@ -66,8 +87,22 @@ class RequestIdMiddleware:
                 started = True
             await send_with_id(message)
 
+        from app.core import telemetry
+
+        status_code = 500
+        started_at = time.perf_counter()
+
+        async def observing_send(message: Message) -> None:
+            nonlocal status_code
+            if message["type"] == "http.response.start":
+                status_code = message["status"]
+            await tracking_send(message)
+
+        http_span = telemetry.span(f"HTTP {scope.get('method')}", http__method=scope.get("method"),
+                                   http__target=scope.get("path"), request_id=rid)
+        sp = http_span.__enter__()
         try:
-            await self.app(scope, receive, tracking_send)
+            await self.app(scope, receive, observing_send)
         except Exception as exc:
             # Starlette's own 500 handler sits outside this middleware; answer here so the
             # response keeps the request ID and never carries exception details.
@@ -87,4 +122,11 @@ class RequestIdMiddleware:
             })
             await send_with_id({"type": "http.response.body", "body": body})
         finally:
+            route = getattr(scope.get("route"), "path", None) or "unmatched"
+            sp.set_attribute("http.route", route)
+            sp.set_attribute("http.status_code", status_code)
+            http_span.__exit__(None, None, None)
+            telemetry.HTTP_LATENCY.labels(method=scope.get("method", ""), route=route,
+                                          status=str(status_code)).observe(time.perf_counter() - started_at)
+            _log_user.set(None)
             _request_id.reset(token)

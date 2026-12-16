@@ -6,6 +6,7 @@ from app.core.config import settings
 from app.core.logging import logger
 from app.core.request_context import RequestIdMiddleware
 from app.core.observability import configure_observability
+from app.core.telemetry import setup_tracing
 from app.api.v1 import api_v1_router, health_router
 from app.graph.runtime import graph_runtime
 from app.llm.catalog import check_models_at_startup
@@ -17,6 +18,7 @@ async def lifespan(app: FastAPI):
     # Startup actions
     logger.info(f"Starting {settings.APP_NAME} in {settings.ENVIRONMENT} mode...")
     configure_observability()
+    setup_tracing()
     os.makedirs(settings.UPLOAD_STORAGE_DIR, exist_ok=True)
     # The schema (pgvector extension included) is managed by Alembic: the one-shot `migrate`
     # compose service runs before the API starts. Nothing here changes the schema.

@@ -21,6 +21,7 @@ class RequestBudget:
     def __init__(self, max_tokens: int) -> None:
         self.max_tokens = max_tokens
         self.used = 0
+        self.cost_usd = 0.0
 
     @property
     def remaining(self) -> int:
@@ -32,6 +33,9 @@ class RequestBudget:
 
     def charge(self, tokens: int) -> None:
         self.used += max(int(tokens or 0), 0)
+
+    def charge_cost(self, usd: float) -> None:
+        self.cost_usd += max(float(usd or 0.0), 0.0)
 
 
 _current: ContextVar[Optional[RequestBudget]] = ContextVar("llm_request_budget", default=None)

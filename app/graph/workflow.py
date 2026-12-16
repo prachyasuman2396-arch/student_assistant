@@ -1,15 +1,25 @@
+import functools
 from typing import Optional
 from langgraph.graph import StateGraph, START, END
 from langgraph.checkpoint.base import BaseCheckpointSaver
 from app.graph.state import AgentState
 from app.graph.nodes import DentalGraphNodes
 from app.graph.routing import route_after_plan_validation, route_by_intent
+from app.core import telemetry
 from app.core.observability import traceable
 
 
 def _named_node(fn, langsmith_run_name: str):
-    """Wrap a LangGraph node with a deterministic langsmith_run_name for readable trace trees."""
-    return traceable(name=langsmith_run_name, run_type="chain")(fn)
+    """Wrap a LangGraph node: a LangSmith run name and an OpenTelemetry span graph.node.<name>."""
+    traced = traceable(name=langsmith_run_name, run_type="chain")(fn)
+    node = langsmith_run_name.split(":", 1)[-1]
+
+    @functools.wraps(fn)
+    async def run(state):
+        with telemetry.span(f"graph.node.{node}"):
+            return await traced(state)
+
+    return run
 
 
 def create_planner_orchestrator_graph(nodes: DentalGraphNodes, checkpointer: Optional[BaseCheckpointSaver] = None):

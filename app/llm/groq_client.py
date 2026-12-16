@@ -95,6 +95,8 @@ class GroqClient(BaseLLMClient):
                     provider=self.provider_name,
                     model=target_model,
                     tokens_used=tokens,
+                    prompt_tokens=getattr(res.usage, "prompt_tokens", None) if res.usage else None,
+                    completion_tokens=getattr(res.usage, "completion_tokens", None) if res.usage else None,
                     latency_ms=latency,
                     finish_reason=choice.finish_reason,
                 )

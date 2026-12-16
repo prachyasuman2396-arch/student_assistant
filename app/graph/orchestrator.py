@@ -4,6 +4,7 @@ import time
 from typing import Any, Awaitable, Callable, Dict, List, Optional, Set
 
 from app.core.logging import logger
+from app.core import telemetry
 from app.core.retry import is_retryable
 from app.graph.metrics import GRAPH_METRICS
 from app.graph.state import ExecutionPlan, Task, TaskResult, TaskStatus
@@ -146,28 +147,31 @@ class Orchestrator:
             return TaskResult(task_id=task.task_id, worker=task.worker, status=TaskStatus.FAILED,
                               error=f"Unregistered worker '{task.worker}'.")
 
-        max_attempts = max(task.max_retries if task.max_retries is not None else self.default_max_retries, 0) + 1
-        result: Optional[TaskResult] = None
-        async with semaphore:
-            for attempt in range(1, max_attempts + 1):
-                try:
-                    result = await asyncio.wait_for(worker.execute(task, ctx), timeout=self.task_timeout_seconds)
-                except asyncio.TimeoutError:
-                    result = TaskResult(task_id=task.task_id, worker=task.worker, status=TaskStatus.FAILED,
-                                        error=f"Task timed out after {self.task_timeout_seconds}s", retryable=True)
-                except asyncio.CancelledError:
-                    raise
-                except Exception as exc:
-                    logger.error(f"[Orchestrator] Task '{task.task_id}' raised: {exc!r}", exc_info=True)
-                    result = TaskResult(task_id=task.task_id, worker=task.worker, status=TaskStatus.FAILED,
-                                        error=str(exc), retryable=is_retryable(exc))
+        with telemetry.span(f"worker.{task.worker}", task__id=task.task_id, task__worker=task.worker) as sp:
+            max_attempts = max(task.max_retries if task.max_retries is not None else self.default_max_retries, 0) + 1
+            result: Optional[TaskResult] = None
+            async with semaphore:
+                for attempt in range(1, max_attempts + 1):
+                    try:
+                        result = await asyncio.wait_for(worker.execute(task, ctx), timeout=self.task_timeout_seconds)
+                    except asyncio.TimeoutError:
+                        result = TaskResult(task_id=task.task_id, worker=task.worker, status=TaskStatus.FAILED,
+                                            error=f"Task timed out after {self.task_timeout_seconds}s", retryable=True)
+                    except asyncio.CancelledError:
+                        raise
+                    except Exception as exc:
+                        logger.error(f"[Orchestrator] Task '{task.task_id}' raised: {exc!r}", exc_info=True)
+                        result = TaskResult(task_id=task.task_id, worker=task.worker, status=TaskStatus.FAILED,
+                                            error=str(exc), retryable=is_retryable(exc))
 
-                if result.status == TaskStatus.COMPLETED or not result.retryable or attempt == max_attempts:
-                    break
-                GRAPH_METRICS.task_retries[task.worker] += 1
-                delay = self.retry_base_delay * (2 ** (attempt - 1)) * random.uniform(0.5, 1.5)
-                logger.warning(f"[Orchestrator] Retrying task '{task.task_id}' in {delay:.2f}s: {result.error}")
-                await self._sleep(delay)
-
+                    if result.status == TaskStatus.COMPLETED or not result.retryable or attempt == max_attempts:
+                        break
+                    GRAPH_METRICS.task_retries[task.worker] += 1
+                    delay = self.retry_base_delay * (2 ** (attempt - 1)) * random.uniform(0.5, 1.5)
+                    logger.warning(f"[Orchestrator] Retrying task '{task.task_id}' in {delay:.2f}s: {result.error}")
+                    await self._sleep(delay)
+            if result is not None:
+                sp.set_attribute("task.status", str(result.status.value if hasattr(result.status, "value") else result.status))
+                sp.set_attribute("task.attempts", attempt)
         assert result is not None
         return result

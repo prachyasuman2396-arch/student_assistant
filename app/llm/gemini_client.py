@@ -111,6 +111,8 @@ class GeminiClient(BaseLLMClient):
                     provider=self.provider_name,
                     model=target_model,
                     tokens_used=tokens,
+                    prompt_tokens=getattr(getattr(res, "usage_metadata", None), "prompt_token_count", None),
+                    completion_tokens=getattr(getattr(res, "usage_metadata", None), "candidates_token_count", None),
                     latency_ms=latency,
                     finish_reason="STOP",
                 )

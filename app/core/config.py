@@ -219,6 +219,14 @@ class Settings(BaseSettings):
     S3_SECRET_KEY: str = ""
     USE_ASYNC_INGESTION: bool = True
 
+    # Operations (Phase 7.2). Logs: "json" (one JSON object per line) or "text".
+    LOG_FORMAT: str = "json"
+    OTEL_SERVICE_NAME: str = "student-assistant-api"
+    OTEL_EXPORTER_OTLP_ENDPOINT: str = ""  # e.g. http://otel-collector:4318/v1/traces
+    # LLM prices for cost metrics: {"model-id": [usd_per_1M_input, usd_per_1M_output]}.
+    # Empty by default: unpriced models report tokens and a cost of 0.
+    LLM_PRICING_JSON: str = "{}"
+
     # LangSmith Observability
     LANGSMITH_TRACING: bool = True
     LANGSMITH_API_KEY: str = ""

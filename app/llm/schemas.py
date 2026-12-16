@@ -43,6 +43,8 @@ class LLMResponse(BaseModel):
     provider: ProviderName
     model: str
     tokens_used: Optional[int] = None
+    prompt_tokens: Optional[int] = None
+    completion_tokens: Optional[int] = None
     latency_ms: float = 0.0
     finish_reason: Optional[str] = None
     error: Optional[str] = None

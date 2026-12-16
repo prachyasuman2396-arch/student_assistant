@@ -1,3 +1,4 @@
+import time
 from typing import List, Optional, Dict, Any
 from app.llm.schemas import (
     TaskType,
@@ -15,6 +16,7 @@ from app.core.config import settings
 from app.core.logging import logger
 from app.core.budget import current_budget, estimate_tokens
 from app.core.config import settings as _settings
+from app.core import telemetry
 from app.core.observability import traceable
 from app.core.retry import is_retryable
 from app.llm.circuit_breaker import CircuitBreaker
@@ -207,6 +209,16 @@ class LLMRouter:
         return bounded
 
     @staticmethod
+    def _observe(sp: Any, resp: LLMResponse, fallback: bool, started: float) -> None:
+        cost = telemetry.record_llm_call(
+            sp, resp.provider.value, resp.model, resp.prompt_tokens, resp.completion_tokens, resp.tokens_used,
+            fallback=fallback, latency_s=time.perf_counter() - started,
+        )
+        budget = current_budget()
+        if budget is not None:
+            budget.charge_cost(cost)
+
+    @staticmethod
     def _charge(messages: List[LLMMessage], tokens_used: Optional[int], output_text: str = "") -> None:
         budget = current_budget()
         if budget is None:
@@ -233,60 +245,64 @@ class LLMRouter:
         if the primary provider encounters an error. ``json_schema`` requests
         structured JSON output from whichever provider serves the call.
         """
-        max_tokens = self._bounded_max_tokens(max_tokens)
-        structured: Dict[str, Any] = {"json_schema": json_schema} if json_schema else {}
-        routing_info = self.select_provider(
-            task_type=task_type,
-            complexity=complexity,
-            context_length=context_length,
-            required_capabilities=required_capabilities,
-        )
-
-        primary_client = self._client_for(routing_info.provider)
-
-        try:
-            resp = await primary_client.generate(
-                messages=messages,
-                model=routing_info.model,
-                temperature=temperature,
-                max_tokens=max_tokens,
-                timeout=routing_info.timeout_seconds,
-                **structured,
-            )
-            self.record_success(routing_info.provider.value)
-            self._charge(messages, resp.tokens_used, resp.content)
-            return resp
-        except Exception as primary_error:
-            self.record_failure(routing_info.provider.value, primary_error)
-            logger.warning(
-                f"Primary provider {routing_info.provider.value} failed: {primary_error}. Evaluating fallback..."
+        with telemetry.span("llm.call", llm__task_type=task_type.value) as sp:
+            t0 = time.perf_counter()
+            max_tokens = self._bounded_max_tokens(max_tokens)
+            structured: Dict[str, Any] = {"json_schema": json_schema} if json_schema else {}
+            routing_info = self.select_provider(
+                task_type=task_type,
+                complexity=complexity,
+                context_length=context_length,
+                required_capabilities=required_capabilities,
             )
 
-            if routing_info.fallback_provider and routing_info.fallback_model:
-                self._metrics["fallback_events"] += 1
-                fallback_client = self._client_for(routing_info.fallback_provider)
-                logger.info(
-                    f"Switching to fallback provider {routing_info.fallback_provider.value} (model={routing_info.fallback_model})"
+            primary_client = self._client_for(routing_info.provider)
+
+            try:
+                resp = await primary_client.generate(
+                    messages=messages,
+                    model=routing_info.model,
+                    temperature=temperature,
+                    max_tokens=max_tokens,
+                    timeout=routing_info.timeout_seconds,
+                    **structured,
                 )
-                try:
-                    fallback_resp = await fallback_client.generate(
-                        messages=messages,
-                        model=routing_info.fallback_model,
-                        temperature=temperature,
-                        max_tokens=max_tokens,
-                        **structured,
+                self.record_success(routing_info.provider.value)
+                self._charge(messages, resp.tokens_used, resp.content)
+                self._observe(sp, resp, fallback=False, started=t0)
+                return resp
+            except Exception as primary_error:
+                self.record_failure(routing_info.provider.value, primary_error)
+                logger.warning(
+                    f"Primary provider {routing_info.provider.value} failed: {primary_error}. Evaluating fallback..."
+                )
+
+                if routing_info.fallback_provider and routing_info.fallback_model:
+                    self._metrics["fallback_events"] += 1
+                    fallback_client = self._client_for(routing_info.fallback_provider)
+                    logger.info(
+                        f"Switching to fallback provider {routing_info.fallback_provider.value} (model={routing_info.fallback_model})"
                     )
-                    self.record_success(routing_info.fallback_provider.value)
-                    self._charge(messages, fallback_resp.tokens_used, fallback_resp.content)
-                    return fallback_resp
-                except Exception as fallback_error:
-                    self.record_failure(routing_info.fallback_provider.value, fallback_error)
-                    logger.error(
-                        f"Fallback provider {routing_info.fallback_provider.value} also failed: {fallback_error}"
-                    )
-                    raise fallback_error
-            else:
-                raise primary_error
+                    try:
+                        fallback_resp = await fallback_client.generate(
+                            messages=messages,
+                            model=routing_info.fallback_model,
+                            temperature=temperature,
+                            max_tokens=max_tokens,
+                            **structured,
+                        )
+                        self.record_success(routing_info.fallback_provider.value)
+                        self._charge(messages, fallback_resp.tokens_used, fallback_resp.content)
+                        self._observe(sp, fallback_resp, fallback=True, started=t0)
+                        return fallback_resp
+                    except Exception as fallback_error:
+                        self.record_failure(routing_info.fallback_provider.value, fallback_error)
+                        logger.error(
+                            f"Fallback provider {routing_info.fallback_provider.value} also failed: {fallback_error}"
+                        )
+                        raise fallback_error
+                else:
+                    raise primary_error
 
     async def stream_with_fallback(
         self,
@@ -303,14 +319,27 @@ class LLMRouter:
         """
         max_tokens = self._bounded_max_tokens(max_tokens)
         streamed: List[str] = []
-        try:
-            async for item in self._stream_with_fallback_inner(
-                task_type, messages, complexity, context_length, required_capabilities, temperature, max_tokens
-            ):
-                streamed.append(item["token"])
-                yield item
-        finally:
-            self._charge(messages, None, "".join(streamed))
+        provider, model = "", ""
+        with telemetry.span("llm.call", llm__task_type=task_type.value, llm__stream=True) as sp:
+            t0 = time.perf_counter()
+            try:
+                async for item in self._stream_with_fallback_inner(
+                    task_type, messages, complexity, context_length, required_capabilities, temperature, max_tokens
+                ):
+                    streamed.append(item["token"])
+                    provider, model = item.get("provider", provider), item.get("model", model)
+                    yield item
+            finally:
+                self._charge(messages, None, "".join(streamed))
+                if provider:
+                    # Streams report no usage: tokens are estimated from the text.
+                    prompt = sum(estimate_tokens(m.content) for m in messages)
+                    completion = estimate_tokens("".join(streamed))
+                    cost = telemetry.record_llm_call(sp, provider, model, prompt, completion, prompt + completion,
+                                                     fallback=False, latency_s=time.perf_counter() - t0)
+                    budget = current_budget()
+                    if budget is not None:
+                        budget.charge_cost(cost)
 
     async def _stream_with_fallback_inner(
         self,

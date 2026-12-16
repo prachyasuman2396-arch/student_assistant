@@ -5,6 +5,7 @@ from sqlalchemy import and_, distinct, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.prompts.fencing import fence
+from app.core import telemetry
 from app.core.config import settings
 from app.core.logging import logger
 from app.core.observability import traceable
@@ -330,6 +331,7 @@ class HybridRAGRetriever:
             sparse_candidates = await text_leg
 
         if not dense_candidates and not sparse_candidates:
+            telemetry.record_retrieval(hit=False)
             return []
 
         # Step 3: RRF fusion (top-20)
@@ -346,6 +348,7 @@ class HybridRAGRetriever:
             candidates=fused,
             top_k=min(top_k, settings.FINAL_TOPK),
         )
+        telemetry.record_retrieval(hit=bool(final_chunks))
         return final_chunks
 
     @staticmethod
