@@ -9,10 +9,12 @@ Streaming maps the graph's stream to SSE:
 unverifiable citations after tokens were streamed. The non-streaming path consumes the
 same event sequence, so both return the same answer for the same input.
 """
+import asyncio
+import contextlib
 import json
 import time
 import uuid
-from typing import Any, AsyncGenerator, Dict, Optional
+from typing import Any, AsyncGenerator, AsyncIterator, Awaitable, Callable, Dict, Optional, TypeVar
 
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request
 from fastapi.responses import StreamingResponse
@@ -41,6 +43,7 @@ from app.graph.runtime import GraphRuntime, db_scope, get_runtime, new_session, 
 from app.graph.state import AgentState
 
 router = APIRouter(prefix="/chat", tags=["Chat"])
+T = TypeVar("T")
 
 NODE_STATUS = {
     "memory_retrieval": "Understanding your question...",
@@ -120,6 +123,52 @@ async def _save_assistant_message(conversation_id: str, turn_state: Dict[str, An
             latency_ms=latency_ms,
             citations=turn_state.get("citations", {}),
         )
+
+
+DISCONNECT_POLL_SECONDS = 1.0
+
+
+async def stream_until_disconnect(
+    events: AsyncIterator[T],
+    is_disconnected: Callable[[], Awaitable[bool]],
+    poll_interval: float = DISCONNECT_POLL_SECONDS,
+) -> AsyncIterator[T]:
+    """Relay ``events`` while the client is connected. The producer runs as its own task;
+    while waiting for its next item the client is polled, and if it has gone the producer
+    (the graph run, its LLM calls and workers) is cancelled instead of running to the end."""
+    queue: "asyncio.Queue[Any]" = asyncio.Queue(maxsize=64)
+    done = object()
+
+    async def produce() -> None:
+        try:
+            async for item in events:
+                await queue.put(item)
+        finally:
+            await queue.put(done)
+
+    task = asyncio.create_task(produce())
+    try:
+        while True:
+            try:
+                item = await asyncio.wait_for(queue.get(), timeout=poll_interval)
+            except asyncio.TimeoutError:
+                if await is_disconnected():
+                    STREAM_METRICS["cancelled_on_disconnect"] += 1
+                    logger.info(f"Client disconnected; cancelling the turn request_id={get_request_id()}")
+                    return
+                continue
+            if item is done:
+                break
+            yield item
+        await task  # surface producer errors
+    finally:
+        if not task.done():
+            task.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await task
+
+
+STREAM_METRICS: Dict[str, int] = {"cancelled_on_disconnect": 0}
 
 
 def _sse(event: str, payload: Dict[str, Any]) -> str:
@@ -235,7 +284,7 @@ async def chat_endpoint(
             await remember_turn(runtime, turn.get("state"), store, budget_key)
 
         return StreamingResponse(
-            events(),
+            stream_until_disconnect(events(), request.is_disconnected),
             media_type="text/event-stream",
             headers={"Cache-Control": "no-cache", "Connection": "keep-alive", "X-Accel-Buffering": "no"},
             background=BackgroundTask(after_stream),
