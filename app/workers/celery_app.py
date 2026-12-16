@@ -37,3 +37,6 @@ celery_app.conf.update(
     },
     beat_schedule=CELERY_BEAT_SCHEDULE,
 )
+
+# Registers the per-process event loop and engine (worker_process_init/shutdown signals).
+import app.workers.runtime  # noqa: E402,F401
