@@ -71,7 +71,8 @@ async def test_compressor_retries_on_malformed_json_then_succeeds():
         ]
     )
     comp = WebCompressor(router=mock_router)
-    cards = await comp.compress(_make_validated_page(), query="fluoride")
+    page = _make_validated_page("Guidance summary. Fluoride varnish reduces coronal caries. Apply twice yearly.")
+    cards = await comp.compress(page, query="fluoride")
     assert len(cards) == 1
     assert mock_router.execute_with_fallback.call_count == 2
 

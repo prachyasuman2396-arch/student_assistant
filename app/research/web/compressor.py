@@ -16,6 +16,13 @@ from app.research.web.sanitizer import sanitize_web_text
 from app.research.web.schemas import EvidenceCard, StoredEvidenceCard, ValidatedPage
 
 
+def _normalize_for_quote(text: str) -> str:
+    """Case-, whitespace- and quote-style-insensitive form for verbatim quote checks."""
+    t = text.lower().replace("\u2019", "'").replace("\u2018", "'").replace("\u201c", '"').replace("\u201d", '"')
+    t = re.sub(r"\s+", " ", t).strip()
+    return t.strip(" .\"'\u2026")
+
+
 class _CompressionEnvelope(BaseModel):
     cards: List[EvidenceCard] = Field(default_factory=list, max_length=3)
 
@@ -95,11 +102,17 @@ class WebCompressor:
             logger.warning(f"[WebCompressor] Dropping source {page.url} after 3 failed compression attempts.")
             return []
 
+        page_text = _normalize_for_quote(page.main_content)
         out: List[StoredEvidenceCard] = []
         for card in parsed_cards:
             clean_claim, inj_c = sanitize_web_text(card.claim)
             clean_quote, inj_q = sanitize_web_text(card.supporting_quote)
             if inj_c or inj_q or not clean_claim:
+                continue
+            # The quote is shown to students as verbatim source text: it must be on the page.
+            if _normalize_for_quote(clean_quote) not in page_text:
+                WEB_METRICS.web_fetch_rejections_total["quote_not_in_source"] += 1
+                logger.warning(f"[WebCompressor] Dropped a card from {page.url}: its quote is not on the page.")
                 continue
             out.append(
                 StoredEvidenceCard(
