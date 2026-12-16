@@ -1,7 +1,10 @@
 import hashlib
 import os
 import uuid
-from typing import List
+from typing import List, Tuple, Union
+
+import anyio
+import anyio.to_thread
 import aiofiles
 from fastapi import HTTPException, UploadFile
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -18,12 +21,35 @@ from app.documents.extractors import ExtractionCoordinator
 from app.documents.triage import PageTriager
 
 
+UPLOAD_CHUNK_BYTES = 1024 * 1024
+
+
+def _remove_quietly(path: str) -> None:
+    try:
+        os.remove(path)
+    except FileNotFoundError:
+        pass
+    except OSError as e:
+        logger.warning(f"Could not remove {path}: {e!r}")
+
+
 class UploadStorage:
     """Stores raw uploads in UPLOAD_STORAGE_DIR, a volume shared by the API and the
     ingestion worker (which opens ``Document.file_path`` as a local file).
 
     File names are server-generated; the user's filename is kept only in the database.
     """
+
+    @staticmethod
+    def adopt(tmp_path: str) -> str:
+        """Give a streamed temporary upload its final, server-generated name."""
+        dest_path = os.path.join(settings.UPLOAD_STORAGE_DIR, f"{uuid.uuid4().hex}.pdf")
+        os.replace(tmp_path, dest_path)
+        return dest_path
+
+    @staticmethod
+    def remove(path: str) -> None:
+        _remove_quietly(path)
 
     @staticmethod
     async def save_bytes(data: bytes) -> str:
@@ -64,13 +90,13 @@ class IngestionService:
         return hashlib.sha256(f"{raw_hash}:{user_id}".encode("utf-8")).hexdigest()
 
     @staticmethod
-    def validate_pdf_structure(file_bytes: bytes) -> int:
+    def validate_pdf_structure(source: Union[bytes, str]) -> int:
         """Open the PDF in memory before queueing: reject unreadable, encrypted or
         over-long files so they never reach extraction or paid vision calls."""
         import pymupdf
 
         try:
-            doc = pymupdf.open(stream=file_bytes, filetype="pdf")
+            doc = pymupdf.open(source, filetype="pdf") if isinstance(source, str) else pymupdf.open(stream=source, filetype="pdf")
         except Exception:
             raise HTTPException(status_code=400, detail="This file isn't a readable PDF.")
         try:
@@ -88,66 +114,95 @@ class IngestionService:
             )
         return pages
 
+    async def _stream_to_disk(self, file: UploadFile) -> Tuple[str, int, str]:
+        """Copy the upload to a temporary file in 1 MB pieces, hashing as it goes.
+        Returns (temp path, size, sha256). Never holds the whole file in memory."""
+        max_bytes = settings.MAX_UPLOAD_SIZE_MB * 1024 * 1024
+        os.makedirs(settings.UPLOAD_STORAGE_DIR, exist_ok=True)
+        tmp_path = os.path.join(settings.UPLOAD_STORAGE_DIR, f".upload-{uuid.uuid4().hex}.part")
+        hasher = hashlib.sha256()
+        size = 0
+        try:
+            async with aiofiles.open(tmp_path, "xb") as out:
+                while chunk := await file.read(UPLOAD_CHUNK_BYTES):
+                    if size == 0 and not chunk[:5].startswith(b"%PDF-"):
+                        raise HTTPException(status_code=400, detail="Invalid PDF file signature or corrupted file.")
+                    size += len(chunk)
+                    if size > max_bytes:
+                        raise HTTPException(
+                            status_code=413,
+                            detail=f"File exceeds maximum allowed size of {settings.MAX_UPLOAD_SIZE_MB}MB.",
+                        )
+                    hasher.update(chunk)
+                    await out.write(chunk)
+            if size == 0:
+                raise HTTPException(status_code=400, detail="The uploaded file is empty.")
+        except BaseException:
+            _remove_quietly(tmp_path)
+            raise
+        return tmp_path, size, hasher.hexdigest()
+
+    async def _check_quota(self, user_id: str, new_bytes: int) -> None:
+        used, count = await self.repo.storage_usage(user_id)
+        if count >= settings.USER_MAX_DOCUMENTS:
+            raise HTTPException(status_code=403, detail=f"Document limit reached ({settings.USER_MAX_DOCUMENTS}). "
+                                                       "Delete a document to upload another.")
+        if used + new_bytes > settings.USER_STORAGE_QUOTA_MB * 1024 * 1024:
+            raise HTTPException(status_code=403, detail=f"Storage quota of {settings.USER_STORAGE_QUOTA_MB} MB "
+                                                       "reached. Delete a document to upload another.")
+
     async def enqueue_upload(self, file: UploadFile, user_id: str) -> Document:
         if not file.filename or not file.filename.lower().endswith(".pdf"):
             raise HTTPException(status_code=400, detail="Only PDF files are supported.")
 
-        max_bytes = settings.MAX_UPLOAD_SIZE_MB * 1024 * 1024
-        file_bytes = await file.read()
-        file_size = len(file_bytes)
+        tmp_path, file_size, raw_hash = await self._stream_to_disk(file)
+        keep = False
+        try:
+            # Structure check (readable, not encrypted, page limit) before anything is queued.
+            page_count = await anyio.to_thread.run_sync(self.validate_pdf_structure, tmp_path)
+            logger.info(f"Upload accepted for validation: {page_count} pages")
 
-        if file_size > max_bytes:
-            raise HTTPException(
-                status_code=413,
-                detail=f"File exceeds maximum allowed size of {settings.MAX_UPLOAD_SIZE_MB}MB.",
-            )
+            dedup_hash = hashlib.sha256(f"{raw_hash}:{user_id}".encode("utf-8")).hexdigest()
+            existing_doc = await self.repo.find_by_content_hash(user_id=user_id, content_hash=dedup_hash)
+            if existing_doc:
+                from app.documents.lifecycle import can_retry, requeue
 
-        if not file_bytes[:5].startswith(b"%PDF-"):
-            raise HTTPException(status_code=400, detail="Invalid PDF file signature or corrupted file.")
+                if can_retry(existing_doc):
+                    # Uploading the same file again after a failed or stuck ingestion retries it,
+                    # instead of returning the failed record forever.
+                    if not os.path.exists(existing_doc.file_path):
+                        existing_doc.file_path = UploadStorage.adopt(tmp_path)
+                        keep = True
+                    logger.info(f"Re-upload of failed/stuck doc {existing_doc.id}: requeued")
+                    return await requeue(self.session, existing_doc, "re-uploaded", reset_attempts=True)
+                logger.info(f"Idempotent upload hit for user={user_id}: returning existing doc {existing_doc.id}")
+                return existing_doc
 
-        page_count = self.validate_pdf_structure(file_bytes)
-        logger.info(f"Upload accepted for validation: {page_count} pages")
-
-        dedup_hash = self.compute_dedup_key(file_bytes, user_id)
-        existing_doc = await self.repo.find_by_content_hash(user_id=user_id, content_hash=dedup_hash)
-        if existing_doc:
-            from app.documents.lifecycle import can_retry, requeue
-
-            if can_retry(existing_doc):
-                # Uploading the same file again after a failed or stuck ingestion retries it,
-                # instead of returning the failed record forever.
-                if not os.path.exists(existing_doc.file_path):
-                    existing_doc.file_path = await UploadStorage.save_bytes(file_bytes)
-                logger.info(f"Re-upload of failed/stuck doc {existing_doc.id}: requeued")
-                return await requeue(self.session, existing_doc, "re-uploaded", reset_attempts=True)
-            logger.info(f"Idempotent upload hit for user={user_id}: returning existing doc {existing_doc.id}")
-            return existing_doc
-
-        stored_path = await UploadStorage.save_bytes(file_bytes)
-
-        doc_record = await self.repo.create(
-            user_id=user_id,
-            filename=file.filename,
-            file_path=stored_path,
-            file_size_bytes=file_size,
-            status="queued",
-            content_hash=dedup_hash,
-            mime_type="application/pdf",
-            embedding_model=self.embedder.model_id,
-            embedding_dimension=self.embedder.dimension,
-        )
-
-        # Dispatch to Celery queue (non-blocking)
-        if settings.USE_ASYNC_INGESTION:
+            await self._check_quota(user_id, file_size)
+            stored_path = UploadStorage.adopt(tmp_path)
+            keep = True
             try:
-                from app.workers.tasks import ingest_document_task
-                ingest_document_task.delay(doc_record.id, user_id)
-                logger.info(f"Enqueued Celery ingestion job for doc={doc_record.id}")
-            except Exception as celery_err:
-                logger.warning(
-                    f"Celery dispatch unavailable ({celery_err}); doc={doc_record.id} remains queued."
+                doc_record = await self.repo.create(
+                    user_id=user_id,
+                    filename=file.filename,
+                    file_path=stored_path,
+                    file_size_bytes=file_size,
+                    status="queued",
+                    content_hash=dedup_hash,
+                    mime_type="application/pdf",
+                    embedding_model=self.embedder.model_id,
+                    embedding_dimension=self.embedder.dimension,
                 )
+            except BaseException:
+                _remove_quietly(stored_path)
+                raise
+        finally:
+            if not keep:
+                _remove_quietly(tmp_path)
 
+        from app.documents.lifecycle import enqueue
+
+        enqueue(doc_record.id, user_id)
         return doc_record
 
     @traceable(name="ingest_document_pipeline", run_type="chain")

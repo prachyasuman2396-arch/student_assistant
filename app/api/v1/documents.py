@@ -1,4 +1,3 @@
-import os
 from typing import Any, Dict, List, Optional
 from datetime import datetime
 from app.core.rate_limit import RateLimit
@@ -7,7 +6,7 @@ from pydantic import BaseModel
 from sqlalchemy.ext.asyncio import AsyncSession
 from app.db.session import get_db
 from app.db.repositories.document_repo import DocumentRepository
-from app.documents.ingestion_service import IngestionService
+from app.documents.ingestion_service import IngestionService, UploadStorage
 from app.api.dependencies import get_current_user
 from app.db.models.user import User
 
@@ -129,17 +128,11 @@ async def delete_document(
     current_user: User = Depends(get_current_user),
     session: AsyncSession = Depends(get_db),
 ):
-    repo = DocumentRepository(session)
-    doc = await repo.get_by_id(document_id=document_id, user_id=current_user.id)
-    if not doc:
+    """Delete the document, its chunks (vectors) and the stored file. Rows go first, in one
+    transaction; the file is removed after the commit, so a failed delete never leaves a
+    document without its file. An in-flight ingestion notices and stores nothing."""
+    path = await DocumentRepository(session).delete(document_id=document_id, user_id=current_user.id)
+    if path is None:
         raise HTTPException(status_code=404, detail="Document not found or access denied.")
-
-    # Remove file from disk if exists
-    if os.path.exists(doc.file_path):
-        try:
-            os.remove(doc.file_path)
-        except OSError:
-            pass
-
-    await repo.delete(document_id=document_id, user_id=current_user.id)
+    UploadStorage.remove(path)
     return None

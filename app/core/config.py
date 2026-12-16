@@ -244,6 +244,9 @@ class Settings(BaseSettings):
     DOC_STUCK_TTL_MINUTES: int = 30
     DOC_MAX_RECOVERY_ATTEMPTS: int = 3
     INGESTION_MAX_RETRIES: int = 3
+    # Per-user upload limits (checked before a new document is stored).
+    USER_STORAGE_QUOTA_MB: int = 500
+    USER_MAX_DOCUMENTS: int = 200
     PROCEDURAL_MIN_SUPPORT: int = 3
     PROCEDURAL_BACKTEST_WINDOW: int = 5
     PROCEDURAL_BACKTEST_PASS: int = 3

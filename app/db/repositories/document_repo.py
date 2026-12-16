@@ -1,6 +1,6 @@
-from typing import List, Optional
+from typing import List, Optional, Tuple
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy import select, desc, and_
+from sqlalchemy import select, desc, and_, func
 from sqlalchemy import delete as sa_delete
 from app.db.models.document import Document
 from app.db.models.chunk import DocumentChunk
@@ -107,13 +107,26 @@ class DocumentRepository:
         await self.session.refresh(doc)
         return doc
 
-    async def delete(self, document_id: str, user_id: str) -> bool:
+    async def delete(self, document_id: str, user_id: str) -> Optional[str]:
+        """Delete the document and its chunks (vectors) in one transaction with SQL deletes
+        (the ORM cascade loaded every chunk into memory first). Returns the stored file path
+        for the caller to remove after the commit, or None if not found."""
         doc = await self.get_by_id(document_id, user_id)
         if not doc:
-            return False
-        await self.session.delete(doc)
+            return None
+        path = doc.file_path
+        await self.session.execute(sa_delete(DocumentChunk).where(DocumentChunk.document_id == document_id))
+        await self.session.execute(sa_delete(Document).where(and_(Document.id == document_id, Document.user_id == user_id)))
         await self.session.commit()
-        return True
+        return path
+
+    async def storage_usage(self, user_id: str) -> Tuple[int, int]:
+        """(bytes stored, document count) for quota checks."""
+        row = (await self.session.execute(
+            select(func.coalesce(func.sum(Document.file_size_bytes), 0), func.count(Document.id))
+            .where(Document.user_id == user_id)
+        )).one()
+        return int(row[0]), int(row[1])
 
     async def replace_chunks_and_mark_ready(
         self,

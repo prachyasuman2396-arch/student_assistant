@@ -153,3 +153,87 @@ async def test_dead_letter_marks_the_document_failed(world):
         assert await mark_dead_lettered(s, doc_id, {"error": "x", "error_type": "RuntimeError"}, attempts=4)
         doc = await s.get(Document, doc_id)
     assert doc.status == "failed" and doc.last_error["dead_lettered"] is True and doc.last_error["attempts"] == 4
+
+
+class StreamOnlyUpload:
+    """An UploadFile that refuses to be read whole: uploads must be streamed."""
+
+    def __init__(self, data: bytes, filename="t.pdf"):
+        self.filename = filename
+        self._data = data
+        self._pos = 0
+
+    async def read(self, size: int = -1) -> bytes:
+        if size is None or size < 0:
+            raise AssertionError("upload read into memory in one piece")
+        chunk = self._data[self._pos:self._pos + size]
+        self._pos += len(chunk)
+        return chunk
+
+
+async def test_upload_is_streamed_validated_and_quota_checked(world, monkeypatch):
+    from fastapi import HTTPException
+
+    maker, uid, folder = world["maker"], world["user_id"], world["dir"]
+    async with maker() as s:
+        doc = await IngestionService(s).enqueue_upload(StreamOnlyUpload(pdf_bytes()), uid)
+    assert doc.status == "queued" and Path(doc.file_path).exists()
+    assert not list(folder.glob("*.part"))
+
+    # Too big: rejected while streaming, nothing left behind.
+    monkeypatch.setattr(settings, "MAX_UPLOAD_SIZE_MB", 0)
+    async with maker() as s:
+        with pytest.raises(HTTPException) as exc:
+            await IngestionService(s).enqueue_upload(StreamOnlyUpload(pdf_bytes(3)), uid)
+    assert exc.value.status_code == 413
+    monkeypatch.setattr(settings, "MAX_UPLOAD_SIZE_MB", 50)
+
+    # Encrypted PDF: rejected before anything is queued.
+    enc = pymupdf.open(stream=pdf_bytes(), filetype="pdf").tobytes(encryption=pymupdf.PDF_ENCRYPT_AES_256, user_pw="pw", owner_pw="pw")
+    async with maker() as s:
+        with pytest.raises(HTTPException) as exc:
+            await IngestionService(s).enqueue_upload(StreamOnlyUpload(enc), uid)
+    assert exc.value.status_code == 400
+
+    # Storage quota.
+    monkeypatch.setattr(settings, "USER_STORAGE_QUOTA_MB", 0)
+    async with maker() as s:
+        with pytest.raises(HTTPException) as exc:
+            await IngestionService(s).enqueue_upload(StreamOnlyUpload(pdf_bytes(4)), uid)
+    assert exc.value.status_code == 403 and "storage" in exc.value.detail.lower()
+
+    assert sorted(p.name for p in folder.iterdir()) == [Path(doc.file_path).name]  # only the accepted file
+    async with maker() as s:
+        assert len((await s.execute(select(Document.id).where(Document.user_id == uid))).all()) == 1
+
+
+async def test_deleting_a_document_removes_its_file_and_vectors(world):
+    from httpx import ASGITransport, AsyncClient
+
+    from app.api.dependencies import get_current_user, get_db
+    from app.main import app
+
+    maker, uid = world["maker"], world["user_id"]
+    path = world["dir"] / "del.pdf"
+    path.write_bytes(pdf_bytes())
+    doc_id = await make_doc(maker, uid, path)
+    async with maker() as s:
+        await IngestionService(s).run_ingestion_pipeline(doc_id, uid)
+    assert await chunk_ids(maker, doc_id)
+
+    async def db():
+        async with maker() as s:
+            yield s
+
+    app.dependency_overrides[get_current_user] = lambda: User(id=uid, email="x@test.invalid", hashed_password="x",
+                                                             is_active=True, token_version=0)
+    app.dependency_overrides[get_db] = db
+    try:
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as c:
+            assert (await c.delete(f"/api/v1/documents/{doc_id}")).status_code == 204
+    finally:
+        app.dependency_overrides.clear()
+    assert not path.exists()
+    assert await chunk_ids(maker, doc_id) == []
+    async with maker() as s:
+        assert await s.get(Document, doc_id) is None
