@@ -1,5 +1,19 @@
 # Migration Notes
 
+## Evaluation (Phase 8)
+
+- `evaluation/run_eval.py --dataset ...` and its keyword datasets are gone (the offline mode was
+  tautological: every score was 1.0). Use `make eval` / `eval-record` / `eval-live`; see
+  `evaluation/README.md`.
+- **Before the PR eval gate can pass, record the CI cassette once**: with `GROQ_API_KEY` (and
+  optionally `GEMINI_API_KEY`) set and dev services running, `make eval-record`, review and
+  commit `evaluation/cassettes/ci.json` and `ci.meta.json`, then copy the run's `summary` into
+  `evaluation/baseline.json`. Until then the "Eval gate" job fails with "No cassette".
+- Nightly/release eval needs repository secrets `GROQ_API_KEY` (and `GEMINI_API_KEY`), and the
+  optional repository variable `LLM_PRICING_JSON` for cost.
+- `chat_answers_total{outcome}` was wrong before this release: answers without citations were all
+  counted as `failed` (fixed). Dashboards built on it should be rebased.
+
 ## Production deployment and operations (Phase 7)
 
 Apply migration `013_mcp_audit_logs`.

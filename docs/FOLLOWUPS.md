@@ -131,7 +131,8 @@ Each entry names where it was found and which phase should own it.
 - **The memory classifier is an LLM call per first-person message** (small model, background).
   If cost matters, replace it with a local classifier trained on logged decisions. Owner: Phase 8.
 - **Calibration is small**: the memory reranker threshold was set from 12 hand-written pairs.
-  Add a labelled memory-relevance set to the evaluation suite. Owner: **Phase 8**.
+  Add a labelled memory-relevance set to the evaluation suite. Owner: **eval follow-up** (Phase 8
+  covers document RAG, not memory).
 - **`episodic_to_semantic` and other consolidation jobs call the LLM per user**; the runner
   processes users sequentially. With many users, fan out per-user Celery tasks. Owner: Phase 7.
 - **Account deletion**: "delete my data" covers memory; a full account deletion (conversations,
@@ -170,4 +171,20 @@ Each entry names where it was found and which phase should own it.
   retrieval throughput). Owner: deployment sizing.
 - **/metrics is unauthenticated** by design (scrapers); it must not be exposed publicly.
   Owner: **deployment** (proxy rule).
+
+## Found in Phase 8
+
+- **The CI cassette and baseline are not recorded yet** (no API keys on the development machine).
+  Until `make eval-record` runs with a key, the PR eval gate fails. Owner: **whoever holds the
+  provider keys**; then commit `evaluation/cassettes/ci.*` and `evaluation/baseline.json`.
+- **Thresholds are initial guesses**, not calibrated against live runs. After the first nightly
+  runs, set them from observed distributions (and keep the injection gate at 1.0).
+  Owner: **eval owner**.
+- **The corpus is small and synthetic** (28 pages, 17 cases). Add licensed textbook excerpts,
+  real student questions, tables/figures (docling and vision paths are not exercised) and
+  multi-turn cases. Owner: **eval owner**.
+- **Research and web workers are not evaluated** (disabled: external services). Record HTTP
+  fixtures for PubMed and web search to include them. Owner: **eval owner**.
+- **The judge is a single model** (`EVAL_JUDGE_MODEL`); check its agreement with a few human
+  grades before trusting small score changes. Owner: **eval owner**.
 
