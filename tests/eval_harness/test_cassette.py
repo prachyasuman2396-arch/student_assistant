@@ -82,3 +82,35 @@ def test_cases_reference_pages_that_exist_in_the_corpus():
         for f, p in case.get("gold", []):
             assert (f, p) in pages, case["id"]
     assert any("ci" in c["subsets"] for c in cases) and {c["kind"] for c in cases} >= {"in_corpus", "out_of_corpus", "injection", "planner"}
+
+
+async def test_provider_failures_are_recorded_and_replayed(tmp_path):
+    """Found live: Gemini timed out during recording; without storing that, replay asked the
+    'gemini' cassette entry, found none, and could not reproduce the fallback."""
+    import asyncio
+
+    class Overloaded(Exception):
+        code = 503
+
+    path = tmp_path / "c.json"
+    rec = Cassette(path, "record")
+    slow = MagicMock()
+
+    async def hang(**kw):
+        await asyncio.sleep(30)
+
+    slow.generate = AsyncMock(side_effect=hang)
+    failing = MagicMock(generate=AsyncMock(side_effect=Overloaded("503 UNAVAILABLE")))
+    with pytest.raises(asyncio.TimeoutError):
+        await asyncio.wait_for(CassetteClient(ProviderName.GEMINI, rec, slow).generate(
+            [LLMMessage(role="user", content="slow one")], model="g"), timeout=0.05)
+    with pytest.raises(Overloaded):
+        await CassetteClient(ProviderName.GEMINI, rec, failing).generate([LLMMessage(role="user", content="503 one")], model="g")
+    rec.save()
+
+    play = Cassette(path, "replay")
+    with pytest.raises(asyncio.TimeoutError):
+        await CassetteClient(ProviderName.GEMINI, play).generate([LLMMessage(role="user", content="slow one")], model="g")
+    with pytest.raises(Exception) as exc:
+        await CassetteClient(ProviderName.GEMINI, play).generate([LLMMessage(role="user", content="503 one")], model="g")
+    assert "503" in str(exc.value) and getattr(exc.value, "code", None) == 503

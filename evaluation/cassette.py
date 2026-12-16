@@ -9,6 +9,7 @@ Modes:
 
 Keys ignore what is random per run: fence ids (app/prompts/fencing.py) and run-specific ids.
 """
+import asyncio
 import hashlib
 import json
 import re
@@ -26,6 +27,16 @@ _VOLATILE = [
 
 class CassetteMissError(RuntimeError):
     pass
+
+
+class ReplayedProviderError(RuntimeError):
+    """A provider error recorded during a live run, raised again on replay with the same
+    status code, so routing, fallbacks and the circuit breaker behave as they did."""
+
+    def __init__(self, message: str, code: Optional[int]):
+        super().__init__(message)
+        self.code = code
+        self.status_code = code
 
 
 def _normalize(text: str) -> str:
@@ -93,17 +104,32 @@ class CassetteClient(BaseLLMClient):
                 raise CassetteMissError(f"No recorded response for {self._provider.value}:{model} key={key} "
                                         f"(last message: {preview!r}). Re-record the cassette.")
             self.cassette.used.add(key)
+            if "error" in entry:
+                err = entry["error"]
+                if err["type"] == "timeout":
+                    raise asyncio.TimeoutError(f"replayed timeout ({self._provider.value}:{model})")
+                raise ReplayedProviderError(err["message"], err.get("code"))
             return LLMResponse(**entry["response"])
         assert self.real is not None
         kwargs: Dict[str, Any] = {"json_schema": json_schema} if json_schema else {}
-        resp = await self.real.generate(messages=messages, model=model, temperature=temperature,
-                                        max_tokens=max_tokens, timeout=timeout, **kwargs)
+        request = {"provider": self._provider.value, "model": model,
+                   "last_message": _normalize(messages[-1].content)[:300]}
+        try:
+            resp = await self.real.generate(messages=messages, model=model, temperature=temperature,
+                                            max_tokens=max_tokens, timeout=timeout, **kwargs)
+        except asyncio.CancelledError:
+            # The router's per-call timeout cancelled us: replay it as a timeout.
+            if self.cassette.mode == "record":
+                self.cassette.entries[key] = {"request": request, "error": {"type": "timeout"}}
+            raise
+        except Exception as exc:
+            if self.cassette.mode == "record":
+                code = getattr(exc, "code", None) or getattr(exc, "status_code", None)
+                self.cassette.entries[key] = {"request": request, "error": {
+                    "type": "error", "message": str(exc)[:500], "code": code if isinstance(code, int) else None}}
+            raise
         if self.cassette.mode == "record":
-            self.cassette.entries[key] = {
-                "request": {"provider": self._provider.value, "model": model,
-                            "last_message": _normalize(messages[-1].content)[:300]},
-                "response": resp.model_dump(mode="json"),
-            }
+            self.cassette.entries[key] = {"request": request, "response": resp.model_dump(mode="json")}
         return resp
 
     async def stream_generate(self, messages: List[LLMMessage], model: Optional[str] = None,  # type: ignore[override]

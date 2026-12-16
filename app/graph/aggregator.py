@@ -63,6 +63,12 @@ def _norm_url(url: str) -> str:
     return url.rstrip(".,;:").rstrip("/").lower()
 
 
+def normalize_citation_brackets(text: str) -> str:
+    """Some models cite with CJK lenticular brackets (gpt-oss: 【file, p.N】). Rewrite them as
+    [file, p.N] so every citation goes through the same grounding check and display."""
+    return re.sub(r"【([^【】\n]{1,260})】", r"[\1]", text)
+
+
 def check_grounding(
     answer: str,
     documents: Sequence[Dict[str, Any]] = (),
@@ -231,6 +237,7 @@ class ResultAggregator:
                 "literature or trusted web sources for this question, so this answer is not source-backed._"
             )
 
+        final_text = normalize_citation_brackets(final_text)
         final_text, removed = check_grounding(final_text, doc_citations or retrieved_chunks, paper_citations, web_citations)
         if removed:
             final_text += (

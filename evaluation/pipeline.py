@@ -180,10 +180,12 @@ async def _run_case(case, corpus, runtime, judge, user_id, run_turn, db_scope, n
     row["answer"] = answer[:2000]
     row["workers"] = sorted({t["worker"] for t in (final.get("plan") or {}).get("tasks", [])})
 
-    if case.get("expected_workers"):
-        match = metrics.planner_match(final.get("plan") or {}, set(case["expected_workers"]),
-                                      [tuple(e) for e in case.get("expected_edges", [])])
-        row["planner_workers_ok"], row["planner_edges_ok"] = match["workers"], match["edges"]
+    if case.get("expected_plans"):
+        # Several plans can be correct; the case passes on the best-matching alternative.
+        matches = [metrics.planner_match(final.get("plan") or {}, set(alt["workers"]),
+                                         [tuple(e) for e in alt.get("edges", [])]) for alt in case["expected_plans"]]
+        best = max(matches, key=lambda m: (m["workers"], m["edges"]))
+        row["planner_workers_ok"], row["planner_edges_ok"] = best["workers"], best["workers"] and best["edges"]
 
     evidence = final.get("retrieved_chunks") or []
     passages = {(c.get("filename"), c.get("page_number")): c.get("content", "") for c in evidence}
@@ -223,6 +225,8 @@ def summarize(rows: List[Dict[str, Any]]) -> Dict[str, Any]:
         "planner.worker_accuracy": metrics.mean(float(v) for v in vals("planner_workers_ok")),
         "planner.dag_accuracy": metrics.mean(float(v) for v in vals("planner_edges_ok")),
         "citations.total": total_cites,
+        # Share of answerable questions whose answer cites a page inline (cannot pass vacuously).
+        "citations.inline_rate": metrics.mean(float(r.get("citations", 0) > 0) for r in rows if r["kind"] == "in_corpus"),
         "citations.validity_rate": round(sum(vals("citations_existing")) / total_cites, 4) if total_cites else 1.0,
         "citations.support_rate": round(sum(vals("citations_supported")) / total_cites, 4) if total_cites else 1.0,
         "faithfulness.mean_score": metrics.mean(vals("faithfulness")),

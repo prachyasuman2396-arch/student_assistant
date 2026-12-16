@@ -112,3 +112,14 @@ async def test_aggregate_applies_grounding_to_the_final_answer():
         [_rag(), _text("T2", "tutor", "See [Made Up Book, p.3] and [Ingle Endodontics, p.45].")])
     assert "Made Up Book" not in out["final_answer"] and "[Ingle Endodontics, p.45]" in out["final_answer"]
     assert "could not be matched" in out["final_answer"]
+
+
+def test_fullwidth_bracket_citations_are_checked_too():
+    """Found live: gpt-oss cites as 【file, p.N】. The grounding check only knew [ ], so an
+    invented citation in those brackets reached students unchecked."""
+    from app.graph.aggregator import normalize_citation_brackets
+
+    answer = normalize_citation_brackets("EDTA chelates calcium【Ingle Endodontics, p.45】. Made up【Cohen Pathways, p.12】.")
+    checked, removed = check_grounding(answer, documents=[CHUNK])
+    assert "[Ingle Endodontics, p.45]" in checked and "Cohen" not in checked and removed == 1
+    assert "【" not in checked

@@ -178,7 +178,9 @@ class Settings(BaseSettings):
     GEMINI_MODEL: str = "gemini-3.8-flash"
     GEMINI_FLASH_MODEL: str = "gemini-3.5-flash-lite"
     GEMINI_MAX_RETRIES: int = 3
-    GEMINI_TIMEOUT_SECONDS: float = 60.0
+    # Per call (the router enforces it and falls back). 30 s: during a live 503 spell a 60 s limit
+    # made every degraded Gemini call cost a minute before the fallback answered in ~1 s.
+    GEMINI_TIMEOUT_SECONDS: float = 30.0
 
     # Multi-Extractor & Hybrid RAG Settings
     PYMUPDF_DPI: int = 200
