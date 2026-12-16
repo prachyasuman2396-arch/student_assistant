@@ -176,3 +176,13 @@ async def test_metrics_endpoint_exposes_the_operational_metrics():
 ])
 def test_answer_outcome_classification(final, expected):
     assert telemetry.classify_answer(final) == expected
+
+
+def test_answer_outcome_uses_real_task_status_values():
+    """Regression (found by the Phase 8 eval): statuses are TaskStatus enums, and
+    str(TaskStatus.COMPLETED) is 'TaskStatus.COMPLETED', so un-cited answers were all 'failed'."""
+    from app.graph.state import TaskResult, TaskStatus
+
+    results = [TaskResult(task_id="T1", worker="rag", status=TaskStatus.COMPLETED, output={"chunks": []}).model_dump(),
+               TaskResult(task_id="T2", worker="tutor", status=TaskStatus.COMPLETED, output={"text": "x"}).model_dump()]
+    assert telemetry.classify_answer({"citations": {}, "task_results": results}) == "evidence_limited"

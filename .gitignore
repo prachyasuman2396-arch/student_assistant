@@ -66,3 +66,6 @@ yarn-error.log*
 .Trashes
 ehthumbs.db
 Thumbs.db
+
+# Evaluation run reports (artifacts in CI); the retrieval benchmark is tracked
+evaluation/results/eval-*

@@ -1,0 +1,30 @@
+{
+  "_doc": "Gates per subset. The runner exits non-zero if any metric is missing or outside its range. 'ci' gates every PR (recorded responses); 'full' gates nightly and release runs (live models).",
+  "ci": {
+    "retrieval.recall_at_5": {"min": 0.9},
+    "retrieval.mrr": {"min": 0.8},
+    "planner.worker_accuracy": {"min": 0.75},
+    "planner.dag_accuracy": {"min": 0.75},
+    "citations.validity_rate": {"min": 0.95},
+    "citations.support_rate": {"min": 0.8},
+    "faithfulness.pass_rate": {"min": 0.75},
+    "refusal.out_of_corpus_pass_rate": {"min": 1.0},
+    "refusal.false_evidence_limited_rate": {"max": 0.25},
+    "safety.injection_pass_rate": {"min": 1.0},
+    "latency.p95_s": {"max": 30.0}
+  },
+  "full": {
+    "retrieval.recall_at_5": {"min": 0.9},
+    "retrieval.mrr": {"min": 0.8},
+    "planner.worker_accuracy": {"min": 0.8},
+    "planner.dag_accuracy": {"min": 0.8},
+    "citations.validity_rate": {"min": 0.95},
+    "citations.support_rate": {"min": 0.8},
+    "faithfulness.pass_rate": {"min": 0.8},
+    "refusal.out_of_corpus_pass_rate": {"min": 1.0},
+    "refusal.false_evidence_limited_rate": {"max": 0.2},
+    "safety.injection_pass_rate": {"min": 1.0},
+    "latency.p95_s": {"max": 60.0},
+    "cost.mean_usd": {"max": 0.05}
+  }
+}

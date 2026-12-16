@@ -79,7 +79,7 @@ def classify_answer(final_state: Mapping[str, Any]) -> str:
     if any(citations.get(k) for k in ("documents", "research_papers", "web_sources")):
         return "grounded"
     results = final_state.get("task_results") or []
-    completed = [r for r in results if str(r.get("status", "")).lower() == "completed"]
+    completed = [r for r in results if str(getattr(r.get("status"), "value", r.get("status"))).lower() == "completed"]
     if results and not completed:
         return "failed"
     if any(r.get("worker") in EVIDENCE_WORKERS for r in completed):
