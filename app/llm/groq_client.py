@@ -8,6 +8,10 @@ from app.core.config import settings
 from app.core.logging import logger
 
 
+def _is_reasoning_model(model: str) -> bool:
+    return any(model.startswith(prefix) for prefix in settings.GROQ_REASONING_MODEL_PREFIXES)
+
+
 class GroqClient(BaseLLMClient):
     def __init__(
         self,
@@ -61,8 +65,21 @@ class GroqClient(BaseLLMClient):
         client = self._get_client()
         # Groq's JSON mode guarantees syntactically valid JSON; the schema itself is in the
         # prompt and the caller validates the result.
-        extra: Dict[str, Any] = {"response_format": {"type": "json_object"}} if json_schema else {}
+        extra: Dict[str, Any] = {}
+        if json_schema and set(json_schema) - {"type"}:
+            # A real schema: Groq structured outputs enforce it (json_object mode only
+            # guarantees *some* JSON; live, gpt-oss invented enum values).
+            extra["response_format"] = {"type": "json_schema",
+                                        "json_schema": {"name": "output", "schema": json_schema, "strict": False}}
+        elif json_schema:
+            extra["response_format"] = {"type": "json_object"}
         target_model = model or self._default_model
+        if _is_reasoning_model(target_model):
+            # Hidden reasoning counts against the completion limit: without headroom, small
+            # caps run out before any output (JSON mode then fails with json_validate_failed).
+            extra["reasoning_effort"] = settings.GROQ_REASONING_EFFORT
+            if max_tokens is not None:
+                max_tokens = max_tokens + settings.GROQ_REASONING_TOKEN_HEADROOM
         req_timeout = timeout or self._timeout
         formatted_messages: Any = [{"role": m.role, "content": m.content} for m in messages]
 
@@ -148,6 +165,11 @@ class GroqClient(BaseLLMClient):
         target_model = model or self._default_model
         req_timeout = timeout or self._timeout
         formatted_messages: Any = [{"role": m.role, "content": m.content} for m in messages]
+        extra: Dict[str, Any] = {}
+        if _is_reasoning_model(target_model):
+            extra["reasoning_effort"] = settings.GROQ_REASONING_EFFORT
+            if max_tokens is not None:
+                max_tokens = max_tokens + settings.GROQ_REASONING_TOKEN_HEADROOM
 
         stream = await client.chat.completions.create(
             model=target_model,
@@ -156,6 +178,7 @@ class GroqClient(BaseLLMClient):
             max_tokens=max_tokens,
             timeout=req_timeout,
             stream=True,
+            **extra,
         )
 
         async for chunk in stream:

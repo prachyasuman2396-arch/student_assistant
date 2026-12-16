@@ -1,7 +1,7 @@
 import re
 from typing import Any, Dict, List, Literal, Optional, get_args
 
-from pydantic import BaseModel, Field, ValidationError
+from pydantic import BaseModel, Field, ValidationError, field_validator
 
 from app.graph.state import ExecutionPlan, Task, TaskStatus
 from app.prompts.fencing import fence, with_trust_policy
@@ -87,6 +87,13 @@ class PlannerOutput(BaseModel):
     final_response_strategy: Literal["synthesize", "direct", "composite"] = "synthesize"
     tasks: List[PlannedTask] = Field(max_length=DEFAULT_MAX_TASKS)
 
+    @field_validator("final_response_strategy", mode="before")
+    @classmethod
+    def _tolerate_unknown_strategy(cls, value: Any) -> Any:
+        # Cosmetic field: a model inventing a value (seen live: "direct_answer") must not
+        # discard an otherwise valid plan.
+        return value if value in ("synthesize", "direct", "composite") else "synthesize"
+
 
 PLANNER_JSON_SCHEMA = PlannerOutput.model_json_schema()
 
@@ -106,6 +113,7 @@ class PlannerAgent:
         document_id: Optional[str] = None,
         profile: Optional[Dict[str, Any]] = None,
         revision_feedback: Optional[str] = None,
+        available_documents: Optional[List[str]] = None,
     ) -> ExecutionPlan:
         """
         Generates an ExecutionPlan for the user query, handling direct shortcuts,
@@ -113,6 +121,7 @@ class PlannerAgent:
         """
         clean_query = query.strip()
         low_query = clean_query.lower()
+        self._available_documents = list(available_documents or [])
 
         # Fast heuristic check for simple single-intent queries
         if not revision_feedback and not document_id:
@@ -148,6 +157,13 @@ class PlannerAgent:
             )
         if document_id:
             context_parts.append(f"Uploaded Document ID available: {document_id}")
+        if available_documents:
+            # Document titles are student-provided: fenced as data.
+            context_parts.append(
+                f"The student has uploaded {len(available_documents)} document(s); use the 'rag' worker when "
+                "the question is about course material they may contain:\n"
+                + fence("uploaded_documents", "\n".join(available_documents[:20]), max_chars=2000)
+            )
         if profile:
             context_parts.append(
                 f"Student Level: {profile.get('current_level', 'Undergraduate')}, "
@@ -192,6 +208,8 @@ class PlannerAgent:
         objective = data.get("objective") or f"Address: {fallback_query[:50]}"
         is_direct = bool(data.get("is_direct", False))
         strategy = data.get("final_response_strategy", "synthesize")
+        if strategy not in ("synthesize", "direct", "composite"):
+            strategy = "synthesize"  # cosmetic field: a bad value must not discard the plan
         raw_tasks = data.get("tasks", [])
 
         tasks: List[Task] = []
@@ -238,7 +256,11 @@ class PlannerAgent:
     ) -> ExecutionPlan:
         """Deterministic rule-based fallback plan for reliability when LLM plan generation fails."""
         low = query.lower()
-        has_doc = bool(document_id) or any(w in low for w in ["document", "pdf", "textbook", "page", "slide"])
+        has_doc = (
+            bool(document_id)
+            or bool(getattr(self, "_available_documents", None))
+            or any(w in low for w in ["document", "pdf", "textbook", "page", "slide", "notes", "handout"])
+        )
         has_research = any(w in low for w in ["research", "pubmed", "paper", "trial", "study", "current evidence"])
         has_web = any(
             w in low

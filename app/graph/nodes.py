@@ -175,6 +175,7 @@ class DentalGraphNodes:
             "messages": trimmed_messages,
             "standalone_query": standalone,
             "history_context": history_context,
+            "available_documents": memory_bundle.get("documents") or [],
             "profile": profile_data,
             "semantic_memories": semantic_mems,
             "long_term_memories": semantic_mems,  # Legacy alias
@@ -197,6 +198,7 @@ class DentalGraphNodes:
         plan = await self.planner.generate_plan(
             query=self._turn_query(state),
             history_context=state.get("history_context") or None,
+            available_documents=state.get("available_documents") or None,
             document_id=document_id,
             profile=profile,
             revision_feedback=revision_feedback,

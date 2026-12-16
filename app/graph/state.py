@@ -103,6 +103,7 @@ class AgentState(TypedDict, total=False):
     messages: List[Dict[str, Any]]
     standalone_query: str  # the current question with references to earlier turns resolved
     history_context: str   # token-budgeted summary of earlier turns
+    available_documents: List[str]  # titles of the student's ready documents (for planning)
     user_id: str
     conversation_id: str
     document_id: Optional[str]

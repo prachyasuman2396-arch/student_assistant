@@ -65,7 +65,7 @@ class MemoryService:
     # ------------------------------------------------------------------ reads
     async def retrieve_memories_for_query(self, user_id: str, query: str) -> Dict[str, Any]:
         empty: Dict[str, Any] = {"profile": None, "semantic_memories": [], "episodic_memories": [],
-                                 "procedural_memories": []}
+                                 "procedural_memories": [], "documents": []}
         if not user_id or self.session_factory is None:
             return empty
         from app.memory.retrieval import NormalizedMemoryRetriever
@@ -83,6 +83,15 @@ class MemoryService:
                     "learning_goals": p_obj.learning_goals or [],
                 }
             ctx = await NormalizedMemoryRetriever(session, embedder=self.embedder).retrieve(user_id=user_id, query=query)
+            # Which documents the student has (so the planner knows retrieval is possible).
+            from sqlalchemy import select
+
+            from app.db.models.document import Document
+
+            documents = list((await session.execute(
+                select(Document.filename).where(Document.user_id == user_id, Document.status == "ready")
+                .order_by(Document.created_at.desc()).limit(50)
+            )).scalars().all())
             await session.commit()  # recall_count / last_recalled_at updates
         except Exception as e:
             # Memory personalizes answers but is not needed to answer: degrade, visibly.
@@ -95,6 +104,7 @@ class MemoryService:
             "semantic_memories": ctx.semantic_memories,
             "episodic_memories": ctx.episodic_memories,
             "procedural_memories": ctx.procedural_memories,
+            "documents": documents,
         }
 
     # ------------------------------------------------------------------ classification

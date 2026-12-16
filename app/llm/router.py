@@ -1,3 +1,4 @@
+import asyncio
 import time
 from typing import List, Optional, Dict, Any
 from app.llm.schemas import (
@@ -20,6 +21,22 @@ from app.core import telemetry
 from app.core.observability import traceable
 from app.core.retry import is_retryable
 from app.llm.circuit_breaker import CircuitBreaker
+
+
+def _provider_timeout(provider: Any) -> float:
+    return float(settings.GEMINI_TIMEOUT_SECONDS if provider == ProviderName.GEMINI else settings.GROQ_TIMEOUT_SECONDS)
+
+
+async def _bounded_stream(stream: Any, timeout: float) -> Any:
+    """Yield from a provider stream, failing with TimeoutError if any single chunk (the first
+    one included) takes longer than ``timeout``."""
+    iterator = stream.__aiter__()
+    while True:
+        try:
+            item = await asyncio.wait_for(iterator.__anext__(), timeout=timeout)
+        except StopAsyncIteration:
+            return
+        yield item
 
 
 def _counts_against_provider(error: BaseException) -> bool:
@@ -259,14 +276,16 @@ class LLMRouter:
             primary_client = self._client_for(routing_info.provider)
 
             try:
-                resp = await primary_client.generate(
+                # Every provider call is bounded here: a stalled request (seen live: 294 s) must
+                # time out and fall back, wherever in the graph it is made.
+                resp = await asyncio.wait_for(primary_client.generate(
                     messages=messages,
                     model=routing_info.model,
                     temperature=temperature,
                     max_tokens=max_tokens,
                     timeout=routing_info.timeout_seconds,
                     **structured,
-                )
+                ), timeout=routing_info.timeout_seconds)
                 self.record_success(routing_info.provider.value)
                 self._charge(messages, resp.tokens_used, resp.content)
                 self._observe(sp, resp, fallback=False, started=t0)
@@ -284,13 +303,13 @@ class LLMRouter:
                         f"Switching to fallback provider {routing_info.fallback_provider.value} (model={routing_info.fallback_model})"
                     )
                     try:
-                        fallback_resp = await fallback_client.generate(
+                        fallback_resp = await asyncio.wait_for(fallback_client.generate(
                             messages=messages,
                             model=routing_info.fallback_model,
                             temperature=temperature,
                             max_tokens=max_tokens,
                             **structured,
-                        )
+                        ), timeout=_provider_timeout(routing_info.fallback_provider))
                         self.record_success(routing_info.fallback_provider.value)
                         self._charge(messages, fallback_resp.tokens_used, fallback_resp.content)
                         self._observe(sp, fallback_resp, fallback=True, started=t0)
@@ -362,13 +381,13 @@ class LLMRouter:
 
         tokens_yielded = 0
         try:
-            async for token in primary_client.stream_generate(
+            async for token in _bounded_stream(primary_client.stream_generate(
                 messages=messages,
                 model=routing_info.model,
                 temperature=temperature,
                 max_tokens=max_tokens,
                 timeout=routing_info.timeout_seconds,
-            ):
+            ), routing_info.timeout_seconds):
                 tokens_yielded += 1
                 yield {
                     "token": token,
@@ -388,12 +407,12 @@ class LLMRouter:
                     f"Switching streaming to fallback {routing_info.fallback_provider.value} ({routing_info.fallback_model})"
                 )
                 try:
-                    async for token in fallback_client.stream_generate(
+                    async for token in _bounded_stream(fallback_client.stream_generate(
                         messages=messages,
                         model=routing_info.fallback_model,
                         temperature=temperature,
                         max_tokens=max_tokens,
-                    ):
+                    ), _provider_timeout(routing_info.fallback_provider)):
                         yield {
                             "token": token,
                             "provider": routing_info.fallback_provider.value,

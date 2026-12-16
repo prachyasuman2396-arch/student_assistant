@@ -165,6 +165,10 @@ class Settings(BaseSettings):
     # Checked against the providers' model lists at startup (app/llm/catalog.py). Defaults are
     # production (non-preview) models as of 2026-12; Groq retired llama-3.x on free/dev tiers.
     GROQ_MODEL: str = "openai/gpt-oss-120b"
+    # gpt-oss models reason before answering; the reasoning uses completion tokens.
+    GROQ_REASONING_MODEL_PREFIXES: tuple = ("openai/gpt-oss",)
+    GROQ_REASONING_EFFORT: str = "low"
+    GROQ_REASONING_TOKEN_HEADROOM: int = 1024
     GROQ_FAST_MODEL: str = "openai/gpt-oss-20b"
     GROQ_MAX_RETRIES: int = 3
     GROQ_TIMEOUT_SECONDS: float = 30.0

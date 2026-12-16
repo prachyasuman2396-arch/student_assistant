@@ -32,7 +32,9 @@ class GeminiClient(BaseLLMClient):
         if not self._client:
             if not self._api_key:
                 raise ValueError("GEMINI_API_KEY is not configured.")
-            self._client = genai.Client(api_key=self._api_key)
+            # The SDK otherwise has no request deadline (a call ran 294 s live).
+            self._client = genai.Client(api_key=self._api_key,
+                                        http_options=types.HttpOptions(timeout=int(self._timeout * 1000)))
         return self._client
 
     async def is_healthy(self) -> bool:

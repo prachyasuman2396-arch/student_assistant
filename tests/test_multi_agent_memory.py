@@ -28,6 +28,9 @@ def test_memory_service_trim_messages():
 
 async def test_retrieval_uses_the_vector_retriever_and_profile_in_one_session():
     session = _session()
+    docs = MagicMock()
+    docs.scalars.return_value.all.return_value = ["endo.pdf"]
+    session.execute = AsyncMock(return_value=docs)
     profile = MagicMock(preferred_name="Alice", academic_discipline="Endodontics", current_level="PG",
                         explanation_style="case_based", learning_goals=["Boards"])
     ctx = MemoryContext(semantic_memories=[{"id": "m1", "content": "Prefers case analogies"}],
@@ -40,6 +43,7 @@ async def test_retrieval_uses_the_vector_retriever_and_profile_in_one_session():
     assert bundle["profile"]["preferred_name"] == "Alice"
     assert bundle["semantic_memories"][0]["content"] == "Prefers case analogies"
     assert bundle["episodic_memories"][0]["event_type"] == "quiz_completed"
+    assert bundle["documents"] == ["endo.pdf"]  # the planner is told what the student uploaded
     retrieve.assert_awaited_once_with(user_id="user-1", query="pulpitis")
     session.commit.assert_awaited_once()  # recall counts are saved
     session.close.assert_awaited_once()
