@@ -94,3 +94,15 @@ describe("StudyApiClient contract verification", () => {
     ).rejects.toThrow("Password must be at least 12 characters.");
   });
 });
+
+describe("document status helpers", () => {
+  it("treats the backend's 'ready' status as done (not as failed)", async () => {
+    const { isDocumentReady, isDocumentInProgress } = await import("@/services/api");
+    expect(isDocumentReady({ status: "ready" })).toBe(true);
+    expect(isDocumentReady({ status: "completed" })).toBe(true); // older responses
+    expect(isDocumentInProgress({ status: "queued" })).toBe(true);
+    expect(isDocumentInProgress({ status: "processing" })).toBe(true);
+    expect(isDocumentReady({ status: "failed" })).toBe(false);
+    expect(isDocumentInProgress({ status: "failed" })).toBe(false);
+  });
+});

@@ -103,7 +103,9 @@ export interface StudyDocument {
   file_size_bytes: number;
   page_count: number;
   chunk_count?: number;
-  status: "queued" | "pending" | "processing" | "completed" | "failed";
+  // Backend statuses (app/documents/lifecycle.py): queued -> processing -> ready | failed.
+  // "completed"/"pending" are accepted for older API responses only.
+  status: "queued" | "pending" | "processing" | "ready" | "completed" | "failed";
   triage_summary?: Record<string, number> | null;
   last_error?: Record<string, unknown> | null;
   error_message?: string;
@@ -111,6 +113,14 @@ export interface StudyDocument {
 }
 
 export type DentalDocument = StudyDocument;
+
+export function isDocumentReady(doc: Pick<StudyDocument, "status">): boolean {
+  return doc.status === "ready" || doc.status === "completed";
+}
+
+export function isDocumentInProgress(doc: Pick<StudyDocument, "status">): boolean {
+  return doc.status === "queued" || doc.status === "processing" || doc.status === "pending";
+}
 
 export interface QuizQuestion {
   question: string;

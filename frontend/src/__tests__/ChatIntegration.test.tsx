@@ -160,7 +160,7 @@ describe("Presum AI Backend Integration & State Flows", () => {
               file_size_bytes: 2048000,
               page_count: 140,
               chunk_count: 320,
-              status: "completed",
+              status: "ready", // what the backend actually returns
               created_at: "2026-12-16T08:00:00Z",
             },
           ]),

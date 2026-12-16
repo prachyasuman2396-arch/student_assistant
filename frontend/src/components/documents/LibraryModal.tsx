@@ -2,7 +2,7 @@
 
 import React, { useState, useEffect } from "react";
 import { X, BookOpen, Upload, FileText, CheckCircle2, Clock, AlertCircle, RotateCcw, Trash2 } from "lucide-react";
-import { studyApi, StudyDocument } from "@/services/api";
+import { studyApi, StudyDocument, isDocumentReady, isDocumentInProgress } from "@/services/api";
 
 interface LibraryModalProps {
   isOpen: boolean;
@@ -135,11 +135,11 @@ export function LibraryModal({ isOpen, onClose, onSelectDocumentForChat }: Libra
                 </div>
 
                 <div className="flex items-center gap-2 shrink-0">
-                  {doc.status === "completed" ? (
+                  {isDocumentReady(doc) ? (
                     <span className="flex items-center gap-1 text-[10px] font-mono text-[#00E676] bg-[#10B981]/15 border border-[#10B981]/30 px-2 py-0.5 rounded-full">
                       <CheckCircle2 className="w-3 h-3" /> Ready
                     </span>
-                  ) : doc.status === "processing" || doc.status === "queued" || doc.status === "pending" ? (
+                  ) : isDocumentInProgress(doc) ? (
                     <span className="flex items-center gap-1 text-[10px] font-mono text-amber-300 bg-amber-500/15 border border-amber-500/30 px-2 py-0.5 rounded-full">
                       <Clock className="w-3 h-3" /> {doc.status}
                     </span>
@@ -153,7 +153,7 @@ export function LibraryModal({ isOpen, onClose, onSelectDocumentForChat }: Libra
                     </button>
                   )}
 
-                  {onSelectDocumentForChat && doc.status === "completed" && (
+                  {onSelectDocumentForChat && isDocumentReady(doc) && (
                     <button
                       type="button"
                       onClick={() => onSelectDocumentForChat(doc)}
