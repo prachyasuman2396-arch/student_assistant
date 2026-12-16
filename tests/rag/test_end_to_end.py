@@ -95,7 +95,7 @@ async def test_upload_returns_202_and_pipeline_produces_ready_chunks(tmp_path):
     assert final_status_call.kwargs["triage_summary"]["pymupdf"] == 2
 
     # Query retriever and verify top-5 citation formatting
-    retriever = HybridRAGRetriever(session=mock_db)
+    retriever = HybridRAGRetriever(session=mock_db, min_relevance=0.0)
     candidates = [
         HybridRetrievedChunk(
             chunk_id=f"c-{i}",
@@ -110,7 +110,7 @@ async def test_upload_returns_202_and_pipeline_produces_ready_chunks(tmp_path):
         )
         for i in range(6)
     ]
-    retriever._encode_query = MagicMock(return_value=([0.1] * 1024, {1: 0.8}))
+    retriever._encode_query = AsyncMock(return_value=[0.1] * 1024)
     retriever._dense_retrieve = AsyncMock(return_value=candidates)
     retriever._sparse_retrieve = AsyncMock(return_value=candidates)
 

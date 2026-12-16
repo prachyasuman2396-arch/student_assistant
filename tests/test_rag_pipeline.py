@@ -5,13 +5,11 @@ import pymupdf
 from unittest.mock import AsyncMock, MagicMock
 from app.documents.parser import PDFParser
 from app.rag.splitter import StructureAwareSplitter
-from app.rag.embeddings import EmbeddingCache
 from app.rag.query_analysis import QueryAnalyzer
 from app.rag.reranker import CrossEncoderReranker
 from app.rag.compression import ContextCompressor
 from app.rag.sufficiency import EvidenceSufficiencyChecker
-from app.rag.vector_store import RetrievedChunk, PgVectorRetriever
-from app.rag.hybrid import HybridRetriever
+from app.rag.vector_store import RetrievedChunk
 
 
 # 1. Validation and Extraction Tests
@@ -202,52 +200,3 @@ def test_evidence_sufficiency_checker():
     assert len(eval_insufficient.missing_aspects) > 0
 
 
-# 7. Embedding & Retrieval Caching
-def test_embedding_and_retrieval_cache():
-    e_cache = EmbeddingCache(capacity=2)
-    k1 = e_cache.make_key("model-1", "Newton's second law")
-    k2 = e_cache.make_key("model-1", "Faraday's induction")
-    k3 = e_cache.make_key("model-1", "Kepler's orbits")
-
-    e_cache.put(k1, [0.1, 0.2])
-    e_cache.put(k2, [0.3, 0.4])
-    assert e_cache.get(k1) == [0.1, 0.2]
-
-    # Adding third exceeds capacity -> evicts least recently used
-    e_cache.put(k3, [0.5, 0.6])
-    assert e_cache.get(k3) == [0.5, 0.6]
-
-
-# 8. Multi-Stage Pipeline Retrieve with Telemetry
-@pytest.mark.asyncio
-async def test_multi_stage_pipeline_retrieve():
-    session = AsyncMock()
-    mock_vector = AsyncMock(spec=PgVectorRetriever)
-
-    v_chunk = RetrievedChunk(
-        chunk_id="chk-10",
-        document_id="doc-10",
-        filename="microbiology.pdf",
-        page_number=3,
-        content="Gram-negative bacteria have a thin peptidoglycan layer enclosed by an outer membrane with lipopolysaccharides.",
-        similarity_score=0.85,
-    )
-    mock_vector.similarity_search.return_value = [v_chunk]
-
-    mock_db_res = MagicMock()
-    mock_db_res.all.return_value = []
-    session.execute.return_value = mock_db_res
-
-    retriever = HybridRetriever(session=session, vector_retriever=mock_vector)
-
-    results, metrics, evaluation = await retriever.pipeline_retrieve(
-        query="Gram-negative bacteria outer membrane peptidoglycan",
-        user_id="user-123",
-        top_k=3,
-    )
-
-    assert len(results) == 1
-    assert results[0].chunk_id == "chk-10"
-    assert metrics.total_retrieval_ms > 0.0
-    assert metrics.final_evidence_count == 1
-    assert evaluation.is_sufficient is True

@@ -45,7 +45,7 @@ async def test_web_cache_tenant_isolation_between_users():
     mock_session.execute = AsyncMock(side_effect=_mock_execute)
 
     fake_embedder = MagicMock()
-    fake_embedder.encode_query = MagicMock(return_value=([1.0, 0.0, 0.0], {}))
+    fake_embedder.aembed_query = AsyncMock(return_value=[1.0, 0.0, 0.0])
 
     cache = WebCache(session=mock_session, redis_client=None, embedder=fake_embedder)
 

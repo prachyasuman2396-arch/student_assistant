@@ -1,6 +1,7 @@
 import asyncio
-from typing import Any, Dict, List, Optional, Sequence, Tuple
-from sqlalchemy import and_, func, select
+import re
+from typing import Callable, Dict, List, Optional, Sequence, Tuple
+from sqlalchemy import and_, distinct, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.prompts.fencing import fence
@@ -14,6 +15,28 @@ from app.prompts.sanitizer import sanitize_untrusted_text
 from app.rag.reranker import BgeReranker
 from app.rag.vector_store import RetrievedChunk
 
+_KEYWORD = re.compile(r"[a-z0-9]+")
+_STOPWORDS = frozenset(
+    "a an and are as at be by can do does for from how i in is it its me of on or please show "
+    "tell than that the their them then there these this to was what when where which who why "
+    "will with you your explain describe about give list make".split()
+)
+
+
+class EmbeddingModelMismatchError(RuntimeError):
+    """Stored vectors in scope were produced by a different embedding model than the query."""
+
+
+def keyword_tsquery(query: str) -> Optional[str]:
+    """OR-joined keywords for to_tsquery. plainto_tsquery ANDs every word, so a
+    natural-language question ("what causes pulpitis pain?") matched almost nothing.
+    Only [a-z0-9] tokens are kept, so the result is always valid tsquery syntax."""
+    words: List[str] = []
+    for w in _KEYWORD.findall(query.lower()):
+        if len(w) > 1 and w not in _STOPWORDS and w not in words:
+            words.append(w)
+    return " | ".join(words[:32]) or None
+
 
 class HybridRetrievedChunk(RetrievedChunk):
     chunk_type: str = "text"
@@ -21,25 +44,6 @@ class HybridRetrievedChunk(RetrievedChunk):
     heading_path: Optional[str] = None
     citation_label: str = ""
     rrf_score: float = 0.0
-
-
-def compute_sparse_dot_product(
-    query_sparse: Dict[int, float],
-    chunk_sparse: Dict[Any, float],
-) -> float:
-    """
-    Compute exact lexical dot product between two sparse weight maps.
-    Handles both integer and stringified JSONB keys.
-    """
-    if not query_sparse or not chunk_sparse:
-        return 0.0
-    total = 0.0
-    for k, q_w in query_sparse.items():
-        if k in chunk_sparse:
-            total += float(q_w) * float(chunk_sparse[k])
-        elif str(k) in chunk_sparse:
-            total += float(q_w) * float(chunk_sparse[str(k)])
-    return round(total, 6)
 
 
 def compute_rrf_scores(
@@ -61,29 +65,67 @@ def compute_rrf_scores(
 
 class HybridRAGRetriever:
     """
-    Production 6-step Hybrid Retrieval Pipeline:
-      Step 1: Query encoding via BAAI/bge-m3 (dense + sparse)
-      Step 2: Parallel candidate retrieval (dense pgvector top-50 + sparse BM25 ts_rank_cd top-50),
-              strictly tenant-isolated by user_id
-      Step 3: Reciprocal Rank Fusion (k=60) -> top-20 candidates
-      Step 4: Cross-encoder reranking via BAAI/bge-reranker-v2-m3
-      Step 5: Truncate to top-5 with citation_label "[{doc_title}, p.{page_number}, {chunk_type}]"
-      Step 6: Format sanitized context block with inline citation instructions
+    Hybrid retrieval for one tenant (user_id):
+      1. Query embedding (BGE-M3 dense, in the model thread pool).
+      2. Candidates: dense pgvector cosine top-N and Postgres full-text (ts_rank_cd over an
+         OR-joined keyword query) top-N. With a session_factory both legs run concurrently,
+         each on its own session; with a single session they run one after the other.
+         Errors propagate: an empty result means "nothing found", never "search failed".
+      3. Reciprocal Rank Fusion (k=60) -> top-20.
+      4. Cross-encoder rerank (bge-reranker-v2-m3), then the relevance gate: chunks scoring
+         below RERANK_MIN_SCORE are dropped, so irrelevant passages never become "evidence".
+      5. Top-k with citation_label "[{filename}, p.{page_number}, {chunk_type}]".
+    Vectors from a different embedding model than the query's are refused, not mixed.
     """
 
     def __init__(
         self,
-        session: AsyncSession,
+        session: Optional[AsyncSession] = None,
         embedder: Optional[BgeM3Embedder] = None,
         reranker: Optional[BgeReranker] = None,
+        session_factory: Optional[Callable[[], AsyncSession]] = None,
+        min_relevance: Optional[float] = None,
     ):
+        if (session is None) == (session_factory is None):
+            raise ValueError("Pass exactly one of session or session_factory.")
+        from app.rag.models import get_embedder, get_reranker
+
         self.session = session
-        self.embedder = embedder or BgeM3Embedder()
-        self.reranker = reranker or BgeReranker()
+        self.session_factory = session_factory
+        self.embedder = embedder or get_embedder()
+        self.reranker = reranker or get_reranker()
+        self.min_relevance = settings.RERANK_MIN_SCORE if min_relevance is None else min_relevance
+
+    def _leg_session(self) -> AsyncSession:
+        """A session for one retrieval leg: fresh from the factory, or the shared one."""
+        if self.session_factory is not None:
+            return self.session_factory()
+        assert self.session is not None
+        return self.session
 
     @traceable(name="step1_query_encoding", run_type="embedding")
-    def _encode_query(self, query: str) -> Tuple[List[float], Dict[int, float]]:
-        return self.embedder.encode_query(query)
+    async def _encode_query(self, query: str) -> List[float]:
+        return await self.embedder.aembed_query(query)
+
+    async def _check_embedding_models(
+        self, session: AsyncSession, user_id: str, doc_ids: Optional[List[str]]
+    ) -> None:
+        stmt = select(distinct(DocumentChunk.embedding_model)).where(
+            and_(DocumentChunk.user_id == user_id, DocumentChunk.dense_embedding.isnot(None))
+        )
+        if doc_ids:
+            stmt = stmt.where(DocumentChunk.document_id.in_(doc_ids))
+        models = {m for m in (await session.execute(stmt)).scalars().all()}
+        foreign = models - {self.embedder.model_id}
+        if foreign:
+            logger.error(
+                "ALERT embedding model mismatch: user=%s stored=%s query_model=%s. Re-embed these "
+                "documents; retrieval is refused rather than mixing vector spaces.",
+                user_id, sorted(str(m) for m in foreign), self.embedder.model_id,
+            )
+            raise EmbeddingModelMismatchError(
+                f"Stored chunks use {sorted(str(m) for m in foreign)}, query uses {self.embedder.model_id!r}."
+            )
 
     @traceable(name="step2_dense_retrieval", run_type="retriever")
     async def _dense_retrieve(
@@ -96,6 +138,8 @@ class HybridRAGRetriever:
         if not user_id:
             return []
 
+        session = self._leg_session()
+        await self._check_embedding_models(session, user_id, doc_ids)
         cosine_dist = DocumentChunk.dense_embedding.cosine_distance(query_dense)
         stmt = (
             select(
@@ -109,6 +153,7 @@ class HybridRAGRetriever:
                     DocumentChunk.user_id == user_id,
                     Document.user_id == user_id,
                     DocumentChunk.dense_embedding.isnot(None),
+                    DocumentChunk.embedding_model == self.embedder.model_id,
                 )
             )
         )
@@ -117,12 +162,7 @@ class HybridRAGRetriever:
 
         stmt = stmt.order_by(cosine_dist.asc()).limit(top_k)
 
-        try:
-            res = await self.session.execute(stmt)
-            rows = res.all()
-        except Exception as e:
-            logger.error(f"Dense retrieval failed: {e}")
-            return []
+        rows = (await session.execute(stmt)).all()
 
         out: List[HybridRetrievedChunk] = []
         for chunk_obj, filename, dist in rows:
@@ -130,7 +170,7 @@ class HybridRAGRetriever:
             out.append(self._to_hybrid_chunk(chunk_obj, filename, score=sim))
         return out
 
-    @traceable(name="step2_sparse_retrieval", run_type="retriever")
+    @traceable(name="step2_fulltext_retrieval", run_type="retriever")
     async def _sparse_retrieve(
         self,
         query: str,
@@ -138,17 +178,18 @@ class HybridRAGRetriever:
         doc_ids: Optional[List[str]] = None,
         top_k: int = settings.RETRIEVAL_SPARSE_TOPK,
     ) -> List[HybridRetrievedChunk]:
-        if not user_id or not query.strip():
+        keywords = keyword_tsquery(query) if user_id else None
+        if not keywords:
             return []
 
-        ts_query = func.plainto_tsquery("english", query)
+        ts_query = func.to_tsquery("english", keywords)
         ts_rank = func.ts_rank_cd(DocumentChunk.content_tsv, ts_query)
 
         stmt = (
             select(
                 DocumentChunk,
                 Document.filename,
-                ts_rank.label("bm25_score"),
+                ts_rank.label("text_rank"),
             )
             .join(Document, Document.id == DocumentChunk.document_id)
             .where(
@@ -164,16 +205,10 @@ class HybridRAGRetriever:
 
         stmt = stmt.order_by(ts_rank.desc()).limit(top_k)
 
-        try:
-            res = await self.session.execute(stmt)
-            rows = res.all()
-        except Exception as e:
-            logger.error(f"Sparse BM25 retrieval failed: {e}")
-            return []
-
+        rows = (await self._leg_session().execute(stmt)).all()
         out: List[HybridRetrievedChunk] = []
-        for chunk_obj, filename, bm25_score in rows:
-            out.append(self._to_hybrid_chunk(chunk_obj, filename, score=float(bm25_score or 0.0)))
+        for chunk_obj, filename, text_rank in rows:
+            out.append(self._to_hybrid_chunk(chunk_obj, filename, score=float(text_rank or 0.0)))
         return out
 
     @staticmethod
@@ -234,7 +269,13 @@ class HybridRAGRetriever:
         top_k: int = settings.FINAL_TOPK,
     ) -> List[HybridRetrievedChunk]:
         reranked = await self.reranker.rerank(query=query, candidates=candidates, top_k=top_k)
-        return reranked[:top_k]  # type: ignore
+        relevant = [c for c in reranked if c.similarity_score >= self.min_relevance]
+        if reranked and not relevant:
+            logger.info(
+                f"Relevance gate: none of {len(reranked)} candidates reached {self.min_relevance} "
+                f"(best {reranked[0].similarity_score}); returning no evidence."
+            )
+        return relevant[:top_k]  # type: ignore[return-value]
 
     @traceable(name="hybrid_rag_retrieve", run_type="retriever")
     async def retrieve(
@@ -253,24 +294,22 @@ class HybridRAGRetriever:
 
         scoped_doc_ids = list(doc_ids) if doc_ids else ([document_id] if document_id else None)
 
-        # Step 1: Query encoding
-        query_dense, _query_sparse = self._encode_query(query)
+        # Step 1: Query encoding (dense only; full-text search covers the lexical side)
+        query_dense = await self._encode_query(query)
 
-        # Step 2: Parallel dense + sparse candidate retrieval
-        dense_candidates, sparse_candidates = await asyncio.gather(
-            self._dense_retrieve(
-                query_dense=query_dense,
-                user_id=user_id,
-                doc_ids=scoped_doc_ids,
-                top_k=settings.RETRIEVAL_DENSE_TOPK,
-            ),
-            self._sparse_retrieve(
-                query=query,
-                user_id=user_id,
-                doc_ids=scoped_doc_ids,
-                top_k=settings.RETRIEVAL_SPARSE_TOPK,
-            ),
+        # Step 2: dense + full-text candidates. Concurrent only with one session per leg:
+        # an AsyncSession must never be used by two coroutines at once.
+        dense_leg = self._dense_retrieve(
+            query_dense=query_dense, user_id=user_id, doc_ids=scoped_doc_ids, top_k=settings.RETRIEVAL_DENSE_TOPK
         )
+        text_leg = self._sparse_retrieve(
+            query=query, user_id=user_id, doc_ids=scoped_doc_ids, top_k=settings.RETRIEVAL_SPARSE_TOPK
+        )
+        if self.session_factory is not None:
+            dense_candidates, sparse_candidates = await asyncio.gather(dense_leg, text_leg)
+        else:
+            dense_candidates = await dense_leg
+            sparse_candidates = await text_leg
 
         if not dense_candidates and not sparse_candidates:
             return []

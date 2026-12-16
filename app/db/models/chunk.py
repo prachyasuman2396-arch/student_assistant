@@ -42,20 +42,20 @@ class DocumentChunk(Base, TimestampMixin):
     dense_embedding: Mapped[Optional[list]] = mapped_column(
         Vector(settings.EMBED_DIMENSION), nullable=True
     )
+    # Which model produced dense_embedding; retrieval never mixes models (Phase 3.3).
+    embedding_model: Mapped[Optional[str]] = mapped_column(String(128), nullable=True)
+    embedding_dim: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
     sparse_values: Mapped[Optional[Dict[str, float]]] = mapped_column(JSON, default=dict, nullable=True)
     heading_path: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
     extraction_meta: Mapped[Optional[Dict[str, Any]]] = mapped_column(JSON, default=dict, nullable=True)
 
-    # Legacy 384-dim pgvector embedding column preserved for backward compatibility
-    embedding: Mapped[Optional[list]] = mapped_column(
-        Vector(settings.EMBEDDING_DIMENSION), nullable=True
-    )
     chunk_metadata: Mapped[Optional[dict]] = mapped_column(JSON, default=dict, nullable=True)
 
     document: Mapped["Document"] = relationship("Document", back_populates="chunks")
 
     __table_args__ = (
         Index("ix_doc_chunk_user_doc", "user_id", "document_id"),
+        Index("ix_doc_chunks_user_embedding_model", "user_id", "embedding_model"),
         Index("ix_doc_chunk_user_doc_page", "user_id", "document_id", "page_number"),
         Index("ix_doc_chunks_parent_chunk_id", "parent_chunk_id"),
     )

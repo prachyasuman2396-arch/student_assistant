@@ -8,6 +8,7 @@ from charset_normalizer import from_bytes
 from app.core.config import settings
 from app.core.observability import traceable
 from app.documents.embedder import BgeM3Embedder
+from app.rag.models import get_embedder
 from app.memory.consolidation.jobs import cosine_similarity
 from app.research.web.credibility import CredibilityScorer
 from app.research.web.extractor import extract_main_content
@@ -117,7 +118,7 @@ class WebValidator:
         embedder: Optional[BgeM3Embedder] = None,
     ):
         self.credibility = credibility_scorer or CredibilityScorer()
-        self.embedder = embedder or BgeM3Embedder()
+        self.embedder = embedder or get_embedder()
 
     @traceable(name="web:validate", run_type="chain")
     async def validate(
@@ -177,8 +178,7 @@ class WebValidator:
             raise ValidationRejectedError("sanitization", "Critical prompt-injection pattern detected.")
 
         # (d) RELEVANCE
-        q_vec, _ = self.embedder.encode_query(query)
-        c_vec, _ = self.embedder.encode_query(sanitized_content[:3000])
+        q_vec, c_vec = await self.embedder.aembed_texts([query, sanitized_content[:3000]])
         rel_score = cosine_similarity(q_vec, c_vec)
         if rel_score < settings.WEB_WORKER_RELEVANCE_FLOOR:
             WEB_METRICS.web_fetch_rejections_total["relevance"] += 1

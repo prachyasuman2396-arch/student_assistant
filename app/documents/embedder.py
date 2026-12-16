@@ -1,6 +1,7 @@
 import hashlib
 import math
 import re
+import threading
 import uuid
 from typing import Any, Dict, List, Optional, Tuple
 from pydantic import BaseModel, Field
@@ -194,55 +195,82 @@ class AdaptiveChunker:
         return sub_chunks or [item]
 
 
+class EmbeddingModelError(RuntimeError):
+    """The configured embedding model could not be loaded or produced the wrong shape."""
+
+
 class BgeM3Embedder:
     """
-    Bi-encoder embedder using BAAI/bge-m3 to produce both:
-    - dense_embedding: 1024-dim normalized float vector
-    - sparse_values: {token_id: weight} lexical weights
-    Defaults to CPU (with ONNX quantized support when configured) and batch_size=16.
+    Bi-encoder embedder for BAAI/bge-m3: a normalized dense vector (EMBED_DIMENSION) and
+    {token_id: weight} lexical weights per text.
+
+    Backends (settings.EMBED_BACKEND, never chosen silently):
+      "model": FlagEmbedding BGEM3FlagModel, else sentence-transformers. Failing to load raises
+               EmbeddingModelError.
+      "hash":  deterministic hashed bag-of-words vectors for tests. Its vectors are tagged with
+               model_id "hash-<dim>", so retrieval refuses to mix them with real ones.
+
+    One instance per process (app.rag.models.get_embedder). Model calls are CPU-bound: async
+    code uses the ``a*`` methods, which run in a bounded thread pool (app.rag.models.run_model).
     """
 
     def __init__(
         self,
         model_name: Optional[str] = None,
         batch_size: Optional[int] = None,
-        dimension: int = settings.EMBED_DIMENSION,
+        dimension: Optional[int] = None,
+        backend: Optional[str] = None,
     ):
         self.model_name = model_name or settings.EMBED_MODEL
         self.batch_size = batch_size or settings.EMBED_BATCH_SIZE
-        self.dimension = dimension
-        self._flag_model = None
-        self._st_model = None
+        self.dimension = dimension or settings.EMBED_DIMENSION
+        self.backend = backend or settings.EMBED_BACKEND
+        if self.backend not in ("model", "hash"):
+            raise EmbeddingModelError(f"Unknown EMBED_BACKEND {self.backend!r}")
+        self._flag_model: Any = None
+        self._st_model: Any = None
+        self._load_lock = threading.Lock()
 
-    def _load_backend(self) -> str:
-        if self._flag_model is not None:
-            return "flagembedding"
-        if self._st_model is not None:
-            return "sentence_transformers"
+    @property
+    def model_id(self) -> str:
+        """Identity stored with every vector; vectors from different model_ids never mix."""
+        return self.model_name if self.backend == "model" else f"hash-{self.dimension}"
 
-        try:
-            from FlagEmbedding import BGEM3FlagModel
-            logger.info(f"Loading FlagEmbedding BGEM3FlagModel: {self.model_name}")
-            self._flag_model = BGEM3FlagModel(self.model_name, use_fp16=False)
-            return "flagembedding"
-        except Exception as fe_err:
-            logger.debug(f"FlagEmbedding unavailable ({fe_err}); checking sentence-transformers.")
+    @property
+    def loaded(self) -> bool:
+        return self.backend == "hash" or self._flag_model is not None or self._st_model is not None
 
-        try:
-            from sentence_transformers import SentenceTransformer
-            logger.info(f"Loading SentenceTransformer: {self.model_name}")
-            backend = "onnx" if settings.EMBED_USE_ONNX else "torch"
+    def load(self) -> None:
+        """Load the model and check its output dimension. Idempotent; raises on failure."""
+        if self.loaded:
+            return
+        with self._load_lock:
+            if self.loaded:
+                return
+            errors = []
             try:
-                self._st_model = SentenceTransformer(self.model_name, backend=backend)
-            except Exception:
-                self._st_model = SentenceTransformer(self.model_name)
-            return "sentence_transformers"
-        except Exception as st_err:
-            logger.warning(
-                f"Neither FlagEmbedding nor SentenceTransformer could load '{self.model_name}' ({st_err}). "
-                "Using deterministic lexical/hash bi-encoder fallback."
+                from FlagEmbedding import BGEM3FlagModel
+
+                logger.info(f"Loading embedding model (FlagEmbedding): {self.model_name}")
+                self._flag_model = BGEM3FlagModel(self.model_name, use_fp16=False)
+            except Exception as fe_err:
+                errors.append(f"FlagEmbedding: {fe_err!r}")
+                try:
+                    from sentence_transformers import SentenceTransformer
+
+                    logger.info(f"Loading embedding model (sentence-transformers): {self.model_name}")
+                    kwargs = {"backend": "onnx"} if settings.EMBED_USE_ONNX else {}
+                    self._st_model = SentenceTransformer(self.model_name, **kwargs)
+                except Exception as st_err:
+                    errors.append(f"sentence-transformers: {st_err!r}")
+                    raise EmbeddingModelError(
+                        f"Could not load embedding model {self.model_name!r}: {'; '.join(errors)}"
+                    ) from st_err
+        dense, _ = self.encode_batch(["dimension check"])
+        if len(dense[0]) != self.dimension:
+            raise EmbeddingModelError(
+                f"{self.model_name!r} produces {len(dense[0])}-dim vectors; EMBED_DIMENSION is {self.dimension}."
             )
-            return "fallback"
 
     @staticmethod
     def _compute_lexical_sparse(text: str) -> Dict[int, float]:
@@ -256,7 +284,7 @@ class BgeM3Embedder:
         max_tf = max(tf.values())
         return {tid: round(0.5 + 0.5 * (cnt / max_tf), 4) for tid, cnt in tf.items()}
 
-    def _compute_deterministic_dense(self, text: str) -> List[float]:
+    def _hash_dense(self, text: str) -> List[float]:
         vec = [0.0] * self.dimension
         for tok in re.findall(r"\w+", text.lower()):
             digest = hashlib.sha256(tok.encode("utf-8")).digest()
@@ -268,12 +296,14 @@ class BgeM3Embedder:
 
     @traceable(name="bge_m3_encode_batch", run_type="embedding")
     def encode_batch(self, texts: List[str]) -> Tuple[List[List[float]], List[Dict[int, float]]]:
+        """Synchronous, CPU-bound. From async code use aencode_batch / aembed_*."""
         if not texts:
             return [], []
-
-        backend = self._load_backend()
-
-        if backend == "flagembedding":
+        if self.backend == "hash":
+            return [self._hash_dense(t) for t in texts], [self._compute_lexical_sparse(t) for t in texts]
+        if not self.loaded:
+            self.load()
+        if self._flag_model is not None:
             out = self._flag_model.encode(
                 texts,
                 batch_size=self.batch_size,
@@ -282,26 +312,34 @@ class BgeM3Embedder:
                 return_colbert_vecs=False,
             )
             dense = [vec.tolist() for vec in out["dense_vecs"]]
-            sparse = [
-                {int(k): float(v) for k, v in lw.items()}
-                for lw in out["lexical_weights"]
-            ]
+            sparse = [{int(k): float(v) for k, v in lw.items()} for lw in out["lexical_weights"]]
             return dense, sparse
-
-        if backend == "sentence_transformers":
-            dense_np = self._st_model.encode(texts, batch_size=self.batch_size, normalize_embeddings=True)
-            dense = [v.tolist() for v in dense_np]
-            sparse = [self._compute_lexical_sparse(t) for t in texts]
-            return dense, sparse
-
-        dense = [self._compute_deterministic_dense(t) for t in texts]
-        sparse = [self._compute_lexical_sparse(t) for t in texts]
-        return dense, sparse
+        dense_np = self._st_model.encode(texts, batch_size=self.batch_size, normalize_embeddings=True)
+        return [v.tolist() for v in dense_np], [self._compute_lexical_sparse(t) for t in texts]
 
     @traceable(name="bge_m3_encode_query", run_type="embedding")
     def encode_query(self, query: str) -> Tuple[List[float], Dict[int, float]]:
         dense_list, sparse_list = self.encode_batch([query])
         return dense_list[0], sparse_list[0]
+
+    # Async API: always off the event loop, bounded by settings.MODEL_MAX_THREADS.
+    async def aencode_batch(self, texts: List[str]) -> Tuple[List[List[float]], List[Dict[int, float]]]:
+        from app.rag.models import run_model
+
+        return await run_model(self.encode_batch, texts)
+
+    async def aembed_query(self, text: str) -> List[float]:
+        dense, _ = await self.aencode_batch([text])
+        return dense[0]
+
+    async def aembed_texts(self, texts: List[str]) -> List[List[float]]:
+        dense, _ = await self.aencode_batch(texts)
+        return dense
+
+    async def aembed_extracted_chunks(self, chunks: List[ExtractedChunk]) -> List[EmbeddedChunk]:
+        from app.rag.models import run_model
+
+        return await run_model(self.embed_extracted_chunks, chunks)
 
     def embed_extracted_chunks(self, chunks: List[ExtractedChunk]) -> List[EmbeddedChunk]:
         if not chunks:

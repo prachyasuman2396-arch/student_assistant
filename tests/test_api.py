@@ -41,7 +41,7 @@ async def test_root_and_health_endpoints():
         assert health_res.status_code == 200
         assert health_res.json()["database"] == "connected"
         assert health_res.json()["pgvector_extension"] == "installed"
-        assert "embedding" in health_res.json()
+        assert health_res.json()["models"]["embed_dimension"] == 1024
 
     app.dependency_overrides.clear()
 

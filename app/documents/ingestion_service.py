@@ -12,7 +12,8 @@ from app.core.observability import traceable
 from app.db.models.chunk import DocumentChunk
 from app.db.models.document import Document
 from app.db.repositories.document_repo import DocumentRepository
-from app.documents.embedder import AdaptiveChunker, BgeM3Embedder
+from app.documents.embedder import AdaptiveChunker
+from app.rag.models import get_embedder
 from app.documents.extractors import ExtractionCoordinator
 from app.documents.triage import PageTriager
 
@@ -47,7 +48,7 @@ class IngestionService:
         self.triager = PageTriager()
         self.extractor = ExtractionCoordinator()
         self.chunker = AdaptiveChunker()
-        self.embedder = BgeM3Embedder()
+        self.embedder = get_embedder()
 
     @staticmethod
     def compute_dedup_key(file_bytes: bytes, user_id: str) -> str:
@@ -115,7 +116,8 @@ class IngestionService:
             status="queued",
             content_hash=dedup_hash,
             mime_type="application/pdf",
-            embedding_model=self.embedder.model_name,
+            embedding_model=self.embedder.model_id,
+            embedding_dimension=self.embedder.dimension,
         )
 
         # Dispatch to Celery queue (non-blocking)
@@ -162,7 +164,7 @@ class IngestionService:
 
             # 4. Bi-encoder embedding (BAAI/bge-m3 dense + sparse)
             stage = "embed"
-            embedded_chunks = self.embedder.embed_extracted_chunks(chunked)
+            embedded_chunks = await self.embedder.aembed_extracted_chunks(chunked)
 
             # 5. Store in pgvector
             stage = "store"
@@ -185,6 +187,8 @@ class IngestionService:
                         content=ec.content,
                         content_hash=ec.content_hash,
                         dense_embedding=ec.dense_embedding,
+                        embedding_model=self.embedder.model_id,
+                        embedding_dim=len(ec.dense_embedding),
                         sparse_values={str(k): v for k, v in ec.sparse_values.items()},
                         heading_path=ec.heading_path,
                         extraction_meta=ec.extraction_meta,

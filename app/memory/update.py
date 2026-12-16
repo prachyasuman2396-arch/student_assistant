@@ -2,12 +2,12 @@ import uuid
 from typing import Any, Dict, List, Optional
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.config import settings
 from app.core.observability import traceable
 from app.db.models.memory.episodic import EpisodicEvent, EpisodicEventEmbedding
 from app.db.models.memory.procedural import ProceduralMemoryInvocation
 from app.db.models.memory.semantic import SemanticMemory, SemanticMemoryEmbedding, SemanticMemorySource
 from app.documents.embedder import BgeM3Embedder
+from app.rag.models import get_embedder
 
 
 class NormalizedMemoryUpdater:
@@ -20,7 +20,7 @@ class NormalizedMemoryUpdater:
 
     def __init__(self, session: AsyncSession, embedder: Optional[BgeM3Embedder] = None):
         self.session = session
-        self.embedder = embedder or BgeM3Embedder()
+        self.embedder = embedder or get_embedder()
 
     @traceable(name="memory:normalized_update", run_type="chain")
     async def record_turn(
@@ -55,7 +55,7 @@ class NormalizedMemoryUpdater:
         self.session.add(ev)
         await self.session.flush()
 
-        ev_vec, _ = self.embedder.encode_query(f"{ev_type}: {query[:200]}")
+        ev_vec = await self.embedder.aembed_query(f"{ev_type}: {query[:200]}")
         self.session.add(EpisodicEventEmbedding(event_id=ev.id, embedding=ev_vec))
 
         # 2. Lightweight explicit preference extraction (low confidence; hourly job consolidates)
@@ -76,12 +76,12 @@ class NormalizedMemoryUpdater:
             )
             self.session.add(mem)
             await self.session.flush()
-            m_vec, _ = self.embedder.encode_query(summary)
+            m_vec = await self.embedder.aembed_query(summary)
             self.session.add(
                 SemanticMemoryEmbedding(
                     memory_id=mem.id,
                     embedding=m_vec,
-                    embedding_model=settings.EMBED_MODEL,
+                    embedding_model=self.embedder.model_id,
                 )
             )
             self.session.add(

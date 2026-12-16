@@ -14,6 +14,8 @@ SECURE_INFRA = {
     "REDIS_URL": "redis://:r3dis-pass@redis:6379/0",
     "CELERY_BROKER_URL": "redis://:r3dis-pass@redis:6379/1",
     "CELERY_RESULT_BACKEND": "redis://:r3dis-pass@redis:6379/2",
+    "EMBED_BACKEND": "model",
+    "RERANK_BACKEND": "model",
 }
 
 
@@ -86,3 +88,9 @@ def test_aggregator_failure_message_hides_worker_errors():
     text = ResultAggregator.render_failure_text(results)
     assert "asyncpg" not in text and "db-internal" not in text
     assert "couldn't" in text.lower() or "could not" in text.lower()
+
+
+@pytest.mark.parametrize("field,value", [("EMBED_BACKEND", "hash"), ("RERANK_BACKEND", "lexical")])
+def test_production_refuses_test_model_backends(field, value):
+    with pytest.raises(ValueError, match="tests only"):
+        Settings(_env_file=None, ENVIRONMENT="production", JWT_SECRET_KEY=STRONG, **{**SECURE_INFRA, field: value})

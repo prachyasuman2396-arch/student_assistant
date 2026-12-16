@@ -27,6 +27,7 @@ from app.db.models.memory.semantic import (
 )
 from app.db.models.study import Flashcard, FlashcardReview, QuizAttempt, QuizResponse
 from app.documents.embedder import BgeM3Embedder
+from app.rag.models import get_embedder
 from app.llm.router import LLMRouter
 from app.llm.schemas import ComplexityLevel, LLMMessage, TaskType
 from app.memory.metrics import MEMORY_METRICS
@@ -143,7 +144,7 @@ async def run_episodic_to_semantic(
     t0 = time.perf_counter()
     job = await _start_job(session, "episodic_to_semantic", user_id)
     llm_router = router or LLMRouter()
-    emb = embedder or BgeM3Embedder()
+    emb = embedder or get_embedder()
     dedup_hits = 0
     total_candidates = 0
 
@@ -249,7 +250,7 @@ async def run_episodic_to_semantic(
                     continue
                 source_ids = [str(s)[:64] for s in cand.get("source_ids", []) if s][:20]
 
-                cand_vec, _ = emb.encode_query(summary)
+                cand_vec = await emb.aembed_query(summary)
 
                 # Check cosine similarity or exact summary match
                 matched_mem: Optional[SemanticMemory] = None
@@ -295,7 +296,7 @@ async def run_episodic_to_semantic(
                     new_emb = SemanticMemoryEmbedding(
                         memory_id=new_mem.id,
                         embedding=cand_vec,
-                        embedding_model=settings.EMBED_MODEL,
+                        embedding_model=emb.model_id,
                     )
                     session.add(new_emb)
                     for sid in source_ids:
@@ -414,7 +415,7 @@ async def run_knowledge_state_update(
     """
     t0 = time.perf_counter()
     job = await _start_job(session, "knowledge_state_update", user_id)
-    emb = embedder or BgeM3Embedder()
+    emb = embedder or get_embedder()
     ref_now = now or datetime.now(timezone.utc)
     cutoff = ref_now - timedelta(days=7)
 
@@ -465,7 +466,7 @@ async def run_knowledge_state_update(
                 )
             )
             existing = (await session.execute(existing_stmt)).scalar_one_or_none()
-            vec, _ = emb.encode_query(summary)
+            vec = await emb.aembed_query(summary)
 
             if existing:
                 existing.content = content
@@ -487,7 +488,7 @@ async def run_knowledge_state_update(
                     SemanticMemoryEmbedding(
                         memory_id=mem.id,
                         embedding=vec,
-                        embedding_model=settings.EMBED_MODEL,
+                        embedding_model=emb.model_id,
                     )
                 )
             output_count += 1
@@ -519,7 +520,7 @@ async def run_procedural_extraction(
     t0 = time.perf_counter()
     job = await _start_job(session, "procedural_extraction", user_id)
     llm_router = router or LLMRouter()
-    emb = embedder or BgeM3Embedder()
+    emb = embedder or get_embedder()
     ref_now = now or datetime.now(timezone.utc)
     cutoff = ref_now - timedelta(days=30)
     dedup_hits = 0
@@ -589,7 +590,7 @@ async def run_procedural_extraction(
                     logger.warning("Procedural extraction dropped a candidate for user %s: %s", uid, exc)
                     continue
 
-                cand_vec, _ = emb.encode_query(f"{trigger} -> {action}")
+                cand_vec = await emb.aembed_query(f"{trigger} -> {action}")
                 is_dup = False
                 for _ex_mem, ex_emb in existing_rows:
                     if ex_emb and ex_emb.embedding is not None:
@@ -740,7 +741,7 @@ async def run_flashcard_review_consolidation(
     """
     t0 = time.perf_counter()
     job = await _start_job(session, "flashcard_review_consolidation", user_id)
-    emb = embedder or BgeM3Embedder()
+    emb = embedder or get_embedder()
     ref_now = now or datetime.now(timezone.utc)
     cutoff = ref_now - timedelta(hours=24)
 
@@ -774,7 +775,7 @@ async def run_flashcard_review_consolidation(
             )
             session.add(ev)
             await session.flush()
-            vec, _ = emb.encode_query(summary_text)
+            vec = await emb.aembed_query(summary_text)
             session.add(EpisodicEventEmbedding(event_id=ev.id, embedding=vec))
             output_count += 1
 

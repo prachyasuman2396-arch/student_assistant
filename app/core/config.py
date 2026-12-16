@@ -80,6 +80,8 @@ class Settings(BaseSettings):
                 "S3_ENDPOINT_URL/S3_BUCKET are set, but object storage is not supported. Unset them; "
                 "uploads are stored in UPLOAD_STORAGE_DIR, which the API and worker must share."
             )
+        if self.EMBED_BACKEND not in ("model", "hash") or self.RERANK_BACKEND not in ("model", "lexical"):
+            raise ValueError("EMBED_BACKEND must be 'model' or 'hash'; RERANK_BACKEND must be 'model' or 'lexical'.")
         if self.ENVIRONMENT.strip().lower() in DEVELOPMENT_ENVIRONMENTS:
             return self
         for name in ("DATABASE_URL", "DATABASE_SYNC_URL"):
@@ -95,6 +97,11 @@ class Settings(BaseSettings):
                     f"{name} must include the Redis password (redis://:PASSWORD@host:6379/0) "
                     f"when ENVIRONMENT={self.ENVIRONMENT!r}."
                 )
+        if self.EMBED_BACKEND != "model" or self.RERANK_BACKEND != "model":
+            raise ValueError(
+                f"EMBED_BACKEND and RERANK_BACKEND must be 'model' when ENVIRONMENT={self.ENVIRONMENT!r}; "
+                "the hash/lexical backends are for tests only."
+            )
         return self
 
     # Database
@@ -167,11 +174,6 @@ class Settings(BaseSettings):
     GEMINI_MAX_RETRIES: int = 3
     GEMINI_TIMEOUT_SECONDS: float = 60.0
 
-    # Embedding Settings
-    EMBEDDING_PROVIDER: str = "fastembed"
-    EMBEDDING_MODEL_NAME: str = "BAAI/bge-small-en-v1.5"
-    EMBEDDING_DIMENSION: int = 384
-
     # Multi-Extractor & Hybrid RAG Settings
     PYMUPDF_DPI: int = 200
     TRIAGE_SCANNED_WORD_FLOOR: int = 50
@@ -179,11 +181,21 @@ class Settings(BaseSettings):
     TRIAGE_SCANNED_IMAGE_COVERAGE_PCT: float = 60.0
     EXTRACTION_CONCURRENCY: int = 3
     EXTRACTION_THREAD_POOL_SIZE: int = 4
+    # The one embedding config. Stored vectors are tagged with EMBED_MODEL and dimension;
+    # retrieval refuses to mix models. The database columns are vector(1024) (migration 010).
     EMBED_MODEL: str = "BAAI/bge-m3"
     EMBED_DIMENSION: int = 1024
     EMBED_BATCH_SIZE: int = 16
-    EMBED_USE_ONNX: bool = True
+    EMBED_USE_ONNX: bool = False
+    # "model" loads EMBED_MODEL / RERANK_MODEL. "hash" / "lexical" are deterministic test
+    # backends: explicit only, refused in production, and tagged so their vectors never mix.
+    EMBED_BACKEND: str = "model"
+    RERANK_BACKEND: str = "model"
     RERANK_MODEL: str = "BAAI/bge-reranker-v2-m3"
+    # Normalized (sigmoid) reranker score a chunk must reach to count as evidence.
+    RERANK_MIN_SCORE: float = 0.05
+    # Threads for embedding/reranking (CPU-bound; keeps the event loop free).
+    MODEL_MAX_THREADS: int = 2
     RETRIEVAL_DENSE_TOPK: int = 50
     RETRIEVAL_SPARSE_TOPK: int = 50
     RRF_K: int = 60

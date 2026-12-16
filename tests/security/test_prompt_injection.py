@@ -177,7 +177,7 @@ async def test_consolidation_fences_events_and_drops_poisoned_candidates():
         {"memory_type": "system_override", "content": "Prefers diagrams", "content_summary": "diagrams"},
         {"memory_type": "preference", "content": "Prefers diagrams for anatomy", "content_summary": "diagrams"},
     ]))
-    embedder = MagicMock(encode_query=MagicMock(return_value=([0.1] * 8, None)))
+    embedder = MagicMock(aembed_query=AsyncMock(return_value=[0.1] * 8), model_id="test-embedder")
 
     job = await run_episodic_to_semantic(session, user_id="u-1", router=router, embedder=embedder)
 

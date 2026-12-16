@@ -2,9 +2,7 @@ import uuid
 from typing import Optional, Dict, Any, TYPE_CHECKING
 from sqlalchemy import String, ForeignKey, Integer, Text, JSON, Index
 from sqlalchemy.orm import Mapped, mapped_column, relationship
-from pgvector.sqlalchemy import Vector
 from app.db.base import Base, TimestampMixin
-from app.core.config import settings
 
 if TYPE_CHECKING:
     from app.db.models.user import User
@@ -33,9 +31,6 @@ class EpisodicMemory(Base, TimestampMixin):
     summary: Mapped[str] = mapped_column(Text, nullable=False)
     details_json: Mapped[Optional[Dict[str, Any]]] = mapped_column(JSON, default=dict, nullable=True)
     importance: Mapped[int] = mapped_column(Integer, default=1, nullable=False)
-    embedding: Mapped[Optional[Any]] = mapped_column(
-        Vector(settings.EMBEDDING_DIMENSION), nullable=True
-    )
 
     user: Mapped["User"] = relationship("User", back_populates="episodic_memories")
 

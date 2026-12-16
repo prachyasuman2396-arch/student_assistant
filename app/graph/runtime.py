@@ -128,7 +128,8 @@ def build_runtime(checkpointer: BaseCheckpointSaver, router: Any = None, researc
     nodes = DentalGraphNodes(
         router=router,
         research_service=research_service,
-        retriever_factory=lambda: HybridRAGRetriever(session=new_session()),
+        # Each retrieval leg (dense, full-text) gets its own session so they can run concurrently.
+        retriever_factory=lambda: HybridRAGRetriever(session_factory=new_session),
         profile_repo_factory=lambda: ProfileRepository(new_session()),
         memory_repo_factory=lambda: MemoryRepository(new_session()),
         episodic_repo_factory=lambda: EpisodicRepository(new_session()),

@@ -10,9 +10,9 @@ from app.rag.vector_store import RetrievedChunk
 
 
 class PlainRetriever:
-    """A production-shaped retriever: a plain class with an async pipeline_retrieve."""
+    """A production-shaped retriever: a plain class with an async retrieve."""
 
-    async def pipeline_retrieve(self, query, user_id, document_id=None, top_k=5):
+    async def retrieve(self, query, user_id, document_id=None, top_k=5):
         return [
             RetrievedChunk(
                 chunk_id="c1",

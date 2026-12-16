@@ -179,7 +179,7 @@ class WebWorker(BaseWorker):
                         all_cards.append(c)
 
         # 7. Cross-source corroboration
-        corroborated_cards = self.corroborator.corroborate(all_cards)
+        corroborated_cards = await self.corroborator.corroborate(all_cards)
 
         # 8. Persist cards to pgvector
         await self.cache.store_cards(corroborated_cards, user_id=user_id, conversation_id=conversation_id)

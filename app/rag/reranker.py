@@ -1,5 +1,7 @@
+import math
 import re
-from typing import List, Optional, Tuple
+import threading
+from typing import Any, List, Optional, Tuple
 from app.rag.vector_store import RetrievedChunk
 from app.core.logging import logger
 
@@ -24,9 +26,6 @@ class CrossEncoderReranker:
         """
         if not candidates:
             return []
-
-        if len(candidates) == 1:
-            return candidates[:top_k]
 
         query_tokens = [w.lower() for w in re.findall(r"\w+", query) if len(w) > 2]
         query_text = query.lower()
@@ -85,48 +84,74 @@ class CrossEncoderReranker:
             f"Cross-encoder reranked {len(candidates)} candidates down to {len(reranked_chunks[:top_k])} (top score: {scored_candidates[0][0]:.4f})"
         )
 
-        return reranked_chunks[:top_k] if reranked_chunks else [candidates[0]]
+        return reranked_chunks[:top_k]
+
+
+class RerankerModelError(RuntimeError):
+    """The configured reranker model could not be loaded."""
 
 
 class BgeReranker:
     """
-    Production cross-encoder reranker backed by `BAAI/bge-reranker-v2-m3`
-    (via FlagEmbedding FlagReranker or sentence-transformers CrossEncoder),
-    with deterministic lexical cross-encoder fallback when model weights
-    are unavailable in offline test environments.
+    Cross-encoder reranker backed by BAAI/bge-reranker-v2-m3 (FlagEmbedding FlagReranker, else
+    sentence-transformers CrossEncoder), returning normalized (sigmoid) relevance scores in [0, 1].
+
+    Backends (settings.RERANK_BACKEND, never chosen silently): "model", or "lexical" (the
+    deterministic CrossEncoderReranker heuristic, for tests). One instance per process
+    (app.rag.models.get_reranker); scoring runs in the bounded model thread pool.
     """
 
-    def __init__(self, model_name: Optional[str] = None):
+    def __init__(self, model_name: Optional[str] = None, backend: Optional[str] = None):
         from app.core.config import settings
+
         self.model_name = model_name or settings.RERANK_MODEL
-        self._reranker = None
-        self._st_cross = None
-        self._fallback = CrossEncoderReranker(model_name=self.model_name)
+        self.backend = backend or settings.RERANK_BACKEND
+        if self.backend not in ("model", "lexical"):
+            raise RerankerModelError(f"Unknown RERANK_BACKEND {self.backend!r}")
+        self._reranker: Any = None
+        self._st_cross: Any = None
+        self._lexical = CrossEncoderReranker(model_name=self.model_name)
+        self._load_lock = threading.Lock()
 
-    def _load_backend(self) -> str:
+    @property
+    def loaded(self) -> bool:
+        return self.backend == "lexical" or self._reranker is not None or self._st_cross is not None
+
+    def load(self) -> None:
+        if self.loaded:
+            return
+        with self._load_lock:
+            if self.loaded:
+                return
+            try:
+                from FlagEmbedding import FlagReranker
+
+                logger.info(f"Loading reranker (FlagEmbedding): {self.model_name}")
+                self._reranker = FlagReranker(self.model_name, use_fp16=False)
+            except Exception as fe_err:
+                try:
+                    from sentence_transformers import CrossEncoder
+
+                    logger.info(f"Loading reranker (sentence-transformers): {self.model_name}")
+                    self._st_cross = CrossEncoder(self.model_name)
+                except Exception as st_err:
+                    raise RerankerModelError(
+                        f"Could not load reranker {self.model_name!r}: FlagEmbedding: {fe_err!r}; "
+                        f"sentence-transformers: {st_err!r}"
+                    ) from st_err
+
+    def score(self, query: str, passages: List[str]) -> List[float]:
+        """Synchronous, CPU-bound relevance scores in [0, 1], one per passage."""
+        if not passages:
+            return []
+        if not self.loaded:
+            self.load()
+        pairs = [[query, p] for p in passages]
         if self._reranker is not None:
-            return "flagembedding"
-        if self._st_cross is not None:
-            return "sentence_transformers"
-
-        try:
-            from FlagEmbedding import FlagReranker
-            logger.info(f"Loading FlagReranker: {self.model_name}")
-            self._reranker = FlagReranker(self.model_name, use_fp16=False)
-            return "flagembedding"
-        except Exception as fe_err:
-            logger.debug(f"FlagReranker unavailable ({fe_err}); checking sentence-transformers.")
-
-        try:
-            from sentence_transformers import CrossEncoder
-            logger.info(f"Loading CrossEncoder: {self.model_name}")
-            self._st_cross = CrossEncoder(self.model_name)
-            return "sentence_transformers"
-        except Exception as st_err:
-            logger.warning(
-                f"Could not load '{self.model_name}' ({st_err}); using deterministic lexical reranker fallback."
-            )
-            return "fallback"
+            raw = self._reranker.compute_score(pairs, normalize=True)
+            return [float(raw)] if isinstance(raw, (int, float)) else [float(x) for x in raw]
+        logits = self._st_cross.predict(pairs)
+        return [1.0 / (1.0 + math.exp(-float(x))) for x in logits]
 
     async def rerank(
         self,
@@ -134,37 +159,20 @@ class BgeReranker:
         candidates: List[RetrievedChunk],
         top_k: int = 5,
     ) -> List[RetrievedChunk]:
+        """Every candidate scored and sorted (best first), truncated to top_k. Each chunk's
+        similarity_score becomes its reranker score; relevance gating is the caller's job."""
         if not candidates:
             return []
-        if len(candidates) == 1:
-            return candidates[:top_k]
+        if self.backend == "lexical":
+            return await self._lexical.rerank(
+                query=query, candidates=candidates, top_k=top_k, min_relevance_threshold=0.0
+            )
+        from app.rag.models import run_model
 
-        backend = self._load_backend()
-        pairs = [[query, c.content] for c in candidates]
-
-        if backend == "flagembedding":
-            scores = self._reranker.compute_score(pairs, normalize=True)
-            if isinstance(scores, (int, float)):
-                scores = [float(scores)]
-            scored = sorted(zip(scores, candidates), key=lambda x: float(x[0]), reverse=True)
-            out: List[RetrievedChunk] = []
-            for sc, ch in scored[:top_k]:
-                ch.similarity_score = round(float(sc), 4)
-                out.append(ch)
-            return out
-
-        if backend == "sentence_transformers":
-            scores = self._st_cross.predict(pairs)
-            scored = sorted(zip(scores, candidates), key=lambda x: float(x[0]), reverse=True)
-            out = []
-            for sc, ch in scored[:top_k]:
-                ch.similarity_score = round(float(sc), 4)
-                out.append(ch)
-            return out
-
-        return await self._fallback.rerank(
-            query=query,
-            candidates=candidates,
-            top_k=top_k,
-            min_relevance_threshold=0.0,
-        )
+        scores = await run_model(self.score, query, [c.content for c in candidates])
+        scored = sorted(zip(scores, candidates), key=lambda x: x[0], reverse=True)
+        out: List[RetrievedChunk] = []
+        for sc, ch in scored[:top_k]:
+            ch.similarity_score = round(sc, 4)
+            out.append(ch)
+        return out

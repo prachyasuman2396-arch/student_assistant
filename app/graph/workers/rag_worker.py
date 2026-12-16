@@ -1,5 +1,4 @@
 import time
-import asyncio
 from typing import Dict, Any, Optional, Callable
 from app.core.retry import is_retryable
 from app.core import limits
@@ -43,53 +42,12 @@ class RAGWorker(BaseWorker):
 
         try:
             retriever = self.retriever_factory()
-            call_res = None
-            top_k_val = limits.retrieval_top_k(task.input_mapping.get("top_k"))
-
-            # Check for explicitly configured AsyncMock or coroutine methods
-            if hasattr(retriever, "retrieve") and type(getattr(retriever, "retrieve")).__name__ == "AsyncMock":
-                call_res = retriever.retrieve(
-                    query=query,
-                    user_id=user_id,
-                    document_id=document_id,
-                    top_k=top_k_val,
-                )
-            elif hasattr(retriever, "pipeline_retrieve") and (
-                asyncio.iscoroutinefunction(getattr(retriever, "pipeline_retrieve"))
-                or type(getattr(retriever, "pipeline_retrieve")).__name__ == "AsyncMock"
-            ):
-                call_res = retriever.pipeline_retrieve(
-                    query=query,
-                    user_id=user_id,
-                    document_id=document_id,
-                    top_k=top_k_val,
-                )
-            elif hasattr(retriever, "similarity_search"):
-                call_res = retriever.similarity_search(
-                    query=query,
-                    user_id=user_id,
-                    document_id=document_id,
-                    top_k=top_k_val,
-                )
-            elif hasattr(retriever, "pipeline_retrieve"):
-                call_res = retriever.pipeline_retrieve(
-                    query=query,
-                    user_id=user_id,
-                    document_id=document_id,
-                    top_k=top_k_val,
-                )
-            elif hasattr(retriever, "retrieve"):
-                call_res = retriever.retrieve(
-                    query=query,
-                    user_id=user_id,
-                    document_id=document_id,
-                    top_k=top_k_val,
-                )
-
-            if asyncio.iscoroutine(call_res):
-                res = await call_res
-            else:
-                res = call_res
+            res = await retriever.retrieve(
+                query=query,
+                user_id=user_id,
+                document_id=document_id,
+                top_k=limits.retrieval_top_k(task.input_mapping.get("top_k")),
+            )
 
             if isinstance(res, tuple):
                 chunks = res[0]

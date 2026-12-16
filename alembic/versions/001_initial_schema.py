@@ -8,7 +8,7 @@ Create Date: 2026-10-11 12:00:00.000000
 from alembic import op
 import sqlalchemy as sa
 from pgvector.sqlalchemy import Vector
-from app.core.config import settings
+# Dimensions are hard-coded: migrations must not depend on runtime settings.
 
 # revision identifiers, used by Alembic.
 revision = '001_initial_schema'
@@ -97,7 +97,7 @@ def upgrade() -> None:
         sa.Column('page_number', sa.Integer(), nullable=False),
         sa.Column('content', sa.Text(), nullable=False),
         sa.Column('content_hash', sa.String(length=64), nullable=False),
-        sa.Column('embedding', Vector(settings.EMBEDDING_DIMENSION), nullable=True),
+        sa.Column('embedding', Vector(384), nullable=True),
         sa.Column('chunk_metadata', sa.JSON(), nullable=True),
         sa.Column('created_at', sa.DateTime(timezone=True), server_default=sa.func.now(), nullable=False),
         sa.Column('updated_at', sa.DateTime(timezone=True), server_default=sa.func.now(), nullable=False),

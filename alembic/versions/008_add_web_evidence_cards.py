@@ -9,7 +9,7 @@ from alembic import op
 import sqlalchemy as sa
 from sqlalchemy.dialects import postgresql
 from pgvector.sqlalchemy import Vector
-from app.core.config import settings
+# Dimensions are hard-coded: migrations must not depend on runtime settings.
 
 # revision identifiers, used by Alembic.
 revision = '008_add_web_evidence_cards'
@@ -38,7 +38,7 @@ def upgrade() -> None:
         sa.Column('confidence', sa.Float(), nullable=False, server_default='0.5'),
         sa.Column('corroborated', sa.Boolean(), nullable=False, server_default=sa.text('false')),
         sa.Column('corroborated_with', postgresql.ARRAY(sa.String(length=36)), nullable=True),
-        sa.Column('card_embedding', Vector(settings.EMBED_DIMENSION), nullable=True),
+        sa.Column('card_embedding', Vector(1024), nullable=True),
         sa.Column('extraction_meta', sa.JSON(), nullable=True),
         sa.Column('is_active', sa.Boolean(), nullable=False, server_default=sa.text('true')),
         sa.Column('created_at', sa.DateTime(timezone=True), server_default=sa.func.now(), nullable=False),

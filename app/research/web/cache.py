@@ -11,6 +11,7 @@ from app.core.logging import logger
 from app.core.observability import traceable
 from app.db.models.web_evidence_card import WebEvidenceCard
 from app.documents.embedder import BgeM3Embedder
+from app.rag.models import get_embedder
 from app.research.web.observability import WEB_METRICS
 from app.research.web.schemas import FetchedPage, StoredEvidenceCard
 
@@ -38,7 +39,7 @@ class WebCache:
     ):
         self.session = session
         self.redis = redis_client
-        self.embedder = embedder or BgeM3Embedder()
+        self.embedder = embedder or get_embedder()
         self._local_url_cache: Dict[str, Tuple[Dict[str, Any], float]] = {}
 
     @staticmethod
@@ -114,7 +115,7 @@ class WebCache:
         if self.session is None or not user_id:
             return []
 
-        q_vec, _ = self.embedder.encode_query(sub_query)
+        q_vec = await self.embedder.aembed_query(sub_query)
         cutoff = datetime.now(timezone.utc) - timedelta(seconds=ttl_seconds)
         cos_dist = WebEvidenceCard.card_embedding.cosine_distance(q_vec)
 

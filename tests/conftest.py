@@ -6,6 +6,9 @@ import sys
 os.environ["HF_HUB_OFFLINE"] = "1"
 os.environ["TRANSFORMERS_OFFLINE"] = "1"
 os.environ.setdefault("LANGSMITH_TRACING", "false")
+# Unit tests use the deterministic embedding/reranking backends (never the real models).
+os.environ.setdefault("EMBED_BACKEND", "hash")
+os.environ.setdefault("RERANK_BACKEND", "lexical")
 
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..")))
 

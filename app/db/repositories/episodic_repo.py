@@ -17,7 +17,6 @@ class EpisodicRepository:
         details_json: Optional[Dict[str, Any]] = None,
         session_id: Optional[str] = None,
         importance: int = 1,
-        embedding: Optional[List[float]] = None,
     ) -> EpisodicMemory:
         """
         Record a meaningful past learning episode (quiz outcome, concept struggle, revision milestone).
@@ -30,7 +29,6 @@ class EpisodicRepository:
             summary=summary.strip(),
             details_json=details_json or {},
             importance=importance,
-            embedding=embedding,
         )
         self.session.add(episode)
         await self.session.commit()

@@ -34,6 +34,7 @@ class Document(Base, TimestampMixin):
     content_hash: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
     mime_type: Mapped[Optional[str]] = mapped_column(String(100), default="application/pdf", nullable=True)
     embedding_model: Mapped[Optional[str]] = mapped_column(String(128), nullable=True)
+    embedding_dimension: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
 
     user: Mapped["User"] = relationship("User", back_populates="documents")
     chunks: Mapped[List["DocumentChunk"]] = relationship(

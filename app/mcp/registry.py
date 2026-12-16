@@ -6,7 +6,7 @@ from app.core.safe_http import SafeHttpClient
 from app.core import limits
 from app.research.service import ResearchService
 from app.study.service import StudyService
-from app.rag.hybrid import HybridRetriever
+from app.rag.retriever import HybridRAGRetriever
 from app.db.repositories.memory_repo import MemoryRepository
 from app.db.repositories.conversation_repo import ConversationRepository
 
@@ -415,7 +415,7 @@ class MCPToolRegistry:
         query = arguments.get("query", "")
         doc_id = arguments.get("document_id")
         top_k = limits.retrieval_top_k(arguments.get("top_k"))
-        retriever = HybridRetriever(session=session)
+        retriever = HybridRAGRetriever(session=session)  # one session: legs run sequentially
         chunks = await retriever.retrieve(query=query, user_id=user_id, document_id=doc_id, top_k=top_k)
         return [c.model_dump() for c in chunks]
 

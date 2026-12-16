@@ -9,7 +9,7 @@ from alembic import op
 import sqlalchemy as sa
 from sqlalchemy.dialects import postgresql
 from pgvector.sqlalchemy import Vector
-from app.core.config import settings
+# Dimensions are hard-coded: migrations must not depend on runtime settings.
 
 # revision identifiers, used by Alembic.
 revision = '005_multi_extractor_hybrid_rag'
@@ -29,7 +29,7 @@ def upgrade() -> None:
     op.add_column('document_chunks', sa.Column('chunk_type', sa.String(length=32), nullable=False, server_default='text'))
     op.add_column('document_chunks', sa.Column('extractor', sa.String(length=16), nullable=False, server_default='pymupdf'))
     op.add_column('document_chunks', sa.Column('content_tsv', postgresql.TSVECTOR(), nullable=True))
-    op.add_column('document_chunks', sa.Column('dense_embedding', Vector(settings.EMBED_DIMENSION), nullable=True))
+    op.add_column('document_chunks', sa.Column('dense_embedding', Vector(1024), nullable=True))
     op.add_column('document_chunks', sa.Column('sparse_values', sa.JSON(), nullable=True))
     op.add_column('document_chunks', sa.Column('heading_path', sa.Text(), nullable=True))
     op.add_column('document_chunks', sa.Column('extraction_meta', sa.JSON(), nullable=True))

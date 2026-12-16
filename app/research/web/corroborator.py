@@ -2,6 +2,7 @@ from typing import List, Optional, Set
 from app.core.config import settings
 from app.core.observability import traceable
 from app.documents.embedder import BgeM3Embedder
+from app.rag.models import get_embedder
 from app.memory.consolidation.jobs import cosine_similarity
 from app.research.web.observability import WEB_METRICS
 from app.research.web.schemas import StoredEvidenceCard
@@ -16,10 +17,10 @@ class WebCorroborator:
     """
 
     def __init__(self, embedder: Optional[BgeM3Embedder] = None):
-        self.embedder = embedder or BgeM3Embedder()
+        self.embedder = embedder or get_embedder()
 
     @traceable(name="web:corroborate", run_type="chain")
-    def corroborate(
+    async def corroborate(
         self,
         cards: List[StoredEvidenceCard],
         cosine_threshold: float = settings.WEB_WORKER_CORROBORATION_COSINE,
@@ -28,7 +29,7 @@ class WebCorroborator:
             return []
 
         claims = [c.claim for c in cards]
-        dense_vecs, _ = self.embedder.encode_batch(claims)
+        dense_vecs = await self.embedder.aembed_texts(claims)
         for card, vec in zip(cards, dense_vecs):
             card.card_embedding = vec
 

@@ -1,9 +1,11 @@
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Request
+from fastapi.responses import JSONResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import text
 from app.db.session import get_db
 from app.core.config import settings
 from app.core.logging import logger
+from app.rag.models import model_status
 
 router = APIRouter(tags=["Health"])
 
@@ -20,10 +22,7 @@ async def health_check(session: AsyncSession = Depends(get_db)):
             "groq": "configured" if settings.GROQ_API_KEY else "unconfigured",
             "gemini": "configured" if (settings.ENABLE_GEMINI and settings.GEMINI_API_KEY) else "disabled_or_unconfigured",
         },
-        "embedding": {
-            "provider": settings.EMBEDDING_PROVIDER,
-            "dimension": settings.EMBEDDING_DIMENSION,
-        },
+        "models": model_status(),
     }
 
     # 1. Database connection check
@@ -47,3 +46,14 @@ async def health_check(session: AsyncSession = Depends(get_db)):
         health_status["pgvector_extension"] = "not_available"
 
     return health_status
+
+
+@router.get("/ready")
+async def readiness(request: Request):
+    """Readiness probe: 200 only once the models are loaded and the graph runtime is built.
+    Load balancers should route traffic only to ready instances."""
+    models = model_status()
+    runtime_ready = getattr(request.app.state, "graph_runtime", None) is not None
+    ready = bool(models["ready"]) and runtime_ready
+    body = {"ready": ready, "models": models, "graph_runtime": runtime_ready}
+    return JSONResponse(body, status_code=200 if ready else 503)

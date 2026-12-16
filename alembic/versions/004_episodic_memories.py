@@ -8,7 +8,7 @@ Create Date: 2026-11-20 20:00:00.000000
 from alembic import op
 import sqlalchemy as sa
 from pgvector.sqlalchemy import Vector
-from app.core.config import settings
+# Dimensions are hard-coded: migrations must not depend on runtime settings.
 
 # revision identifiers, used by Alembic.
 revision = '004_episodic_memories'
@@ -28,7 +28,7 @@ def upgrade() -> None:
         sa.Column('summary', sa.Text(), nullable=False),
         sa.Column('details_json', sa.JSON(), nullable=True),
         sa.Column('importance', sa.Integer(), nullable=False, server_default='1'),
-        sa.Column('embedding', Vector(settings.EMBEDDING_DIMENSION), nullable=True),
+        sa.Column('embedding', Vector(384), nullable=True),
         sa.Column('created_at', sa.DateTime(timezone=True), server_default=sa.func.now(), nullable=False),
         sa.Column('updated_at', sa.DateTime(timezone=True), server_default=sa.func.now(), nullable=False),
         sa.ForeignKeyConstraint(['user_id'], ['users.id'], ondelete='CASCADE'),

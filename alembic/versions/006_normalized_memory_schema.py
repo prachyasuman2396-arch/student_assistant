@@ -8,7 +8,7 @@ Create Date: 2026-11-26 01:15:00.000000
 from alembic import op
 import sqlalchemy as sa
 from pgvector.sqlalchemy import Vector
-from app.core.config import settings
+# Dimensions are hard-coded: migrations must not depend on runtime settings.
 
 # revision identifiers, used by Alembic.
 revision = '006_normalized_memory_schema'
@@ -217,8 +217,8 @@ def upgrade() -> None:
     op.create_table(
         'semantic_memory_embeddings',
         sa.Column('memory_id', sa.String(length=36), nullable=False),
-        sa.Column('embedding', Vector(settings.EMBED_DIMENSION), nullable=False),
-        sa.Column('embedding_model', sa.String(length=64), nullable=False, server_default=settings.EMBED_MODEL),
+        sa.Column('embedding', Vector(1024), nullable=False),
+        sa.Column('embedding_model', sa.String(length=64), nullable=False, server_default="BAAI/bge-m3"),
         sa.Column('embedded_at', sa.DateTime(timezone=True), server_default=sa.func.now(), nullable=False),
         sa.ForeignKeyConstraint(['memory_id'], ['semantic_memories.id'], ondelete='CASCADE'),
         sa.PrimaryKeyConstraint('memory_id'),
@@ -294,7 +294,7 @@ def upgrade() -> None:
     op.create_table(
         'episodic_event_embeddings',
         sa.Column('event_id', sa.String(length=36), nullable=False),
-        sa.Column('embedding', Vector(settings.EMBED_DIMENSION), nullable=False),
+        sa.Column('embedding', Vector(1024), nullable=False),
         sa.Column('embedded_at', sa.DateTime(timezone=True), server_default=sa.func.now(), nullable=False),
         sa.ForeignKeyConstraint(['event_id'], ['episodic_events.id'], ondelete='CASCADE'),
         sa.PrimaryKeyConstraint('event_id'),
@@ -357,7 +357,7 @@ def upgrade() -> None:
     op.create_table(
         'procedural_memory_embeddings',
         sa.Column('memory_id', sa.String(length=36), nullable=False),
-        sa.Column('embedding', Vector(settings.EMBED_DIMENSION), nullable=False),
+        sa.Column('embedding', Vector(1024), nullable=False),
         sa.Column('embedded_at', sa.DateTime(timezone=True), server_default=sa.func.now(), nullable=False),
         sa.ForeignKeyConstraint(['memory_id'], ['procedural_memories.id'], ondelete='CASCADE'),
         sa.PrimaryKeyConstraint('memory_id'),

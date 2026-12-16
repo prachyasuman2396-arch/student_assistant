@@ -20,6 +20,7 @@ class DocumentRepository:
         content_hash: Optional[str] = None,
         mime_type: Optional[str] = "application/pdf",
         embedding_model: Optional[str] = None,
+        embedding_dimension: Optional[int] = None,
     ) -> Document:
         doc = Document(
             user_id=user_id,
@@ -31,6 +32,7 @@ class DocumentRepository:
             content_hash=content_hash,
             mime_type=mime_type,
             embedding_model=embedding_model,
+            embedding_dimension=embedding_dimension,
         )
         self.session.add(doc)
         await self.session.commit()

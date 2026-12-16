@@ -10,6 +10,7 @@ from app.core.observability import traceable
 from app.db.models.memory.procedural import ProceduralMemory, ProceduralMemoryEmbedding
 from app.db.models.memory.semantic import SemanticMemory, SemanticMemoryEmbedding
 from app.documents.embedder import BgeM3Embedder
+from app.rag.models import get_embedder
 
 
 class MemoryContext(BaseModel):
@@ -25,7 +26,7 @@ class NormalizedMemoryRetriever:
 
     def __init__(self, session: AsyncSession, embedder: Optional[BgeM3Embedder] = None):
         self.session = session
-        self.embedder = embedder or BgeM3Embedder()
+        self.embedder = embedder or get_embedder()
 
     @traceable(name="memory:normalized_retrieve", run_type="retriever")
     async def retrieve(
@@ -37,7 +38,7 @@ class NormalizedMemoryRetriever:
         if not user_id:
             return MemoryContext()
 
-        q_vec, _ = self.embedder.encode_query(query or "study context")
+        q_vec = await self.embedder.aembed_query(query or "study context")
         now = datetime.now(timezone.utc)
 
         # 1. Semantic memories by cosine distance (strictly tenant-isolated & active)
@@ -45,7 +46,12 @@ class NormalizedMemoryRetriever:
         sem_stmt = (
             select(SemanticMemory, sem_dist.label("distance"))
             .join(SemanticMemoryEmbedding, SemanticMemoryEmbedding.memory_id == SemanticMemory.id)
-            .where(and_(SemanticMemory.user_id == user_id, SemanticMemory.is_active.is_(True)))
+            .where(and_(
+                SemanticMemory.user_id == user_id,
+                SemanticMemory.is_active.is_(True),
+                # Never compare vectors from different embedding models.
+                SemanticMemoryEmbedding.embedding_model == self.embedder.model_id,
+            ))
             .order_by(sem_dist.asc())
             .limit(top_k * 2)
         )
