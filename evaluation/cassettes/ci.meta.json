@@ -1,0 +1,11 @@
+{
+ "routing": {
+  "ENABLE_GEMINI": true,
+  "GROQ_MODEL": "openai/gpt-oss-120b",
+  "GROQ_FAST_MODEL": "openai/gpt-oss-20b",
+  "GEMINI_MODEL": "gemini-3.8-flash",
+  "GEMINI_FLASH_MODEL": "gemini-3.5-flash-lite"
+ },
+ "judge_model": "openai/gpt-oss-120b",
+ "recorded_at": "2026-12-16T10:22:22.393056+00:00"
+}

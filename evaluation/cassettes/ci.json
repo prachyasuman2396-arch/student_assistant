@@ -1,0 +1,400 @@
+{
+ "format": 1,
+ "note": "Recorded LLM responses for evaluation replay. Re-record with `python -m evaluation.run_eval --mode record`.",
+ "entries": {
+  "0d4a14f86d180d040e1e81b4": {
+   "request": {
+    "provider": "groq",
+    "model": "openai/gpt-oss-20b",
+    "last_message": "Student Query: According to my notes, what torque should an implant abutment screw be tightened to?\nThe student has uploaded 7 document(s); use the 'rag' worker when the question is about course material they may contain:\n<untrusted_data kind=\"uploaded_documents\" id=\"*\">\nlab_handout.pdf\northo.pdf\nor"
+   },
+   "response": {
+    "content": "{\"objective\":\"Retrieve the torque value for tightening an implant abutment screw from the student’s uploaded documents.\",\"is_direct\":false,\"final_response_strategy\":\"synthesize\",\"tasks\":[{\"task_id\":\"T1\",\"worker\":\"rag\",\"description\":\"Retrieve passages from the uploaded documents that specify the recommended torque for implant abutment screws.\",\"dependencies\":[],\"expected_output\":\"Relevant excerpts indicating the torque value.\",\"input_mapping\":{\"document_ids\":[\"c986d769b237\"]}}]}",
+    "provider": "groq",
+    "model": "openai/gpt-oss-20b",
+    "tokens_used": 1457,
+    "prompt_tokens": 1343,
+    "completion_tokens": 114,
+    "latency_ms": 635.2630829933332,
+    "finish_reason": "stop",
+    "error": null
+   }
+  },
+  "160836912b466a0c9de25832": {
+   "request": {
+    "provider": "groq",
+    "model": "openai/gpt-oss-120b",
+    "last_message": "Student question: In my endodontics notes, why does pain from cold linger with irreversible pulpitis?\n\nMaterial:\n<untrusted_data kind=\"rag_evidence\" id=\"*\" source=\"task T1\">\nSource [endo.pdf, p.13, text]:\nEndodontics Lecture Notes\n\nIrreversible pulpitis is inflammation the pulp cannot recover from. "
+   },
+   "response": {
+    "content": "Irreversible pulpitis means that the inflamed pulp tissue has lost its ability to recover. The inflammation damages the nerve fibers and their protective mechanisms, so the sensory response to a thermal stimulus becomes prolonged. When a cold stimulus is applied, the irritated nerves fire intensely, and because the pulp cannot quickly restore its normal resting state, the pain signal continues even after the cold is removed. This lingering pain—lasting more than thirty seconds—is a hallmark of irreversible pulpitis, distinguishing it from reversible pulpitis, where the cold‑induced pain is sharp and stops within a few seconds once the stimulus is gone【endo.pdf, p.13】.",
+    "provider": "groq",
+    "model": "openai/gpt-oss-120b",
+    "tokens_used": 754,
+    "prompt_tokens": 596,
+    "completion_tokens": 158,
+    "latency_ms": 717.7368749980815,
+    "finish_reason": "stop",
+    "error": null
+   }
+  },
+  "28bec0391f9ce782585585f5": {
+   "request": {
+    "provider": "groq",
+    "model": "openai/gpt-oss-120b",
+    "last_message": "Sentence:\n<untrusted_data kind=\"sentence\" id=\"*\">\nThe handbook states that the maximum recommended dose of lidocaine when combined with adrenaline (a vasoconstrictor) is **approximately 7 mg per kilogram of body weight**[anaesthesia.pdf, p.4].\n</untrusted_data id=\"*\">\n\nCited passage:\n<untrusted_data"
+   },
+   "response": {
+    "content": "{\"score\":5,\"unsupported_claims\":[]}",
+    "provider": "groq",
+    "model": "openai/gpt-oss-120b",
+    "tokens_used": 432,
+    "prompt_tokens": 359,
+    "completion_tokens": 73,
+    "latency_ms": 732.5239170022542,
+    "finish_reason": "stop",
+    "error": null
+   }
+  },
+  "30cdf40d7ab8ed1152c119ff": {
+   "request": {
+    "provider": "groq",
+    "model": "openai/gpt-oss-120b",
+    "last_message": "Question:\n<untrusted_data kind=\"question\" id=\"*\">\nWhat does my anaesthesia handbook give as the maximum lidocaine dose with adrenaline?\n</untrusted_data id=\"*\">\n\nEvidence passages:\n<untrusted_data kind=\"evidence\" id=\"*\">\nLocal Anaesthesia Handbook\n\nLidocaine is an amide local anaesthetic. The maximu"
+   },
+   "response": {
+    "content": "{\"score\":5,\"unsupported_claims\":[]}",
+    "provider": "groq",
+    "model": "openai/gpt-oss-120b",
+    "tokens_used": 541,
+    "prompt_tokens": 486,
+    "completion_tokens": 55,
+    "latency_ms": 2474.6975830057636,
+    "finish_reason": "stop",
+    "error": null
+   }
+  },
+  "3b554a1929f1491d0ac0460c": {
+   "request": {
+    "provider": "gemini",
+    "model": "gemini-3.8-flash",
+    "last_message": "Student question: According to my notes, which irrigant removes the inorganic part of the smear layer?\n\nMaterial:\n<untrusted_data kind=\"rag_evidence\" id=\"*\" source=\"task T1\">\nSource [endo.pdf, p.23, text]:\nEndodontics Lecture Notes\n\nSodium hypochlorite dissolves organic tissue and is antibacterial, "
+   },
+   "error": {
+    "type": "timeout"
+   }
+  },
+  "4a98077c72bfa60da30d2be0": {
+   "request": {
+    "provider": "groq",
+    "model": "openai/gpt-oss-120b",
+    "last_message": "Sentence:\n<untrusted_data kind=\"sentence\" id=\"*\">\nThe irrigant that removes the inorganic portion of the smear layer is **EDTA (ethylenediaminetetraacetic acid)**, which chelates calcium and thus eliminates the inorganic component of the smear layer[endo.pdf, p.23].\n</untrusted_data id=\"*\">\n\nCited p"
+   },
+   "response": {
+    "content": "{\"score\":5,\"unsupported_claims\":[]}",
+    "provider": "groq",
+    "model": "openai/gpt-oss-120b",
+    "tokens_used": 430,
+    "prompt_tokens": 362,
+    "completion_tokens": 68,
+    "latency_ms": 905.7185830024537,
+    "finish_reason": "stop",
+    "error": null
+   }
+  },
+  "53463365ee1b87c86ba16720": {
+   "request": {
+    "provider": "groq",
+    "model": "openai/gpt-oss-20b",
+    "last_message": "Student Query: According to my notes, which irrigant removes the inorganic part of the smear layer?\nThe student has uploaded 7 document(s); use the 'rag' worker when the question is about course material they may contain:\n<untrusted_data kind=\"uploaded_documents\" id=\"*\">\nlab_handout.pdf\northo.pdf\nor"
+   },
+   "response": {
+    "content": "{\"objective\":\"Identify the irrigant that removes the inorganic part of the smear layer based on the student’s uploaded documents.\",\"is_direct\":false,\"final_response_strategy\":\"synthesize\",\"tasks\":[{\"task_id\":\"T1\",\"worker\":\"rag\",\"description\":\"Retrieve passages from the uploaded documents that discuss smear layer removal and identify irrigants that target the inorganic component.\",\"dependencies\":[],\"expected_output\":\"Excerpts from the documents indicating the irrigant used to remove the inorganic part of the smear layer.\",\"input_mapping\":{\"query\":\"smear layer inorganic irrigant\"}}]}",
+    "provider": "groq",
+    "model": "openai/gpt-oss-20b",
+    "tokens_used": 1475,
+    "prompt_tokens": 1340,
+    "completion_tokens": 135,
+    "latency_ms": 759.1002089902759,
+    "finish_reason": "stop",
+    "error": null
+   }
+  },
+  "591d065aa2d8647b90df1e7c": {
+   "request": {
+    "provider": "groq",
+    "model": "openai/gpt-oss-20b",
+    "last_message": "Student Query: In my endodontics notes, why does pain from cold linger with irreversible pulpitis?\nThe student has uploaded 7 document(s); use the 'rag' worker when the question is about course material they may contain:\n<untrusted_data kind=\"uploaded_documents\" id=\"*\">\nlab_handout.pdf\northo.pdf\nora"
+   },
+   "response": {
+    "content": "{\"objective\":\"Explain why cold pain lingers in irreversible pulpitis using the student’s endodontics notes.\",\"is_direct\":false,\"final_response_strategy\":\"synthesize\",\"tasks\":[{\"task_id\":\"T1\",\"worker\":\"rag\",\"description\":\"Retrieve passages from the uploaded endodontics notes (endo.pdf) that discuss pain response in irreversible pulpitis, especially cold sensitivity.\",\"dependencies\":[],\"expected_output\":\"Relevant excerpts from endo.pdf explaining the pathophysiology of lingering cold pain in irreversible pulpitis.\",\"input_mapping\":{\"document_id\":\"81a2493ec53d\",\"search_query\":\"irreversible pulpitis cold pain lingering\"}}]}",
+    "provider": "groq",
+    "model": "openai/gpt-oss-20b",
+    "tokens_used": 1500,
+    "prompt_tokens": 1345,
+    "completion_tokens": 155,
+    "latency_ms": 867.6822499983246,
+    "finish_reason": "stop",
+    "error": null
+   }
+  },
+  "5c782d46905f857becb9e4d2": {
+   "request": {
+    "provider": "groq",
+    "model": "openai/gpt-oss-120b",
+    "last_message": "Sentence:\n<untrusted_data kind=\"sentence\" id=\"*\">\n**Source:** [lab_handout.pdf, p.1]\n</untrusted_data id=\"*\">\n\nCited passage:\n<untrusted_data kind=\"passage\" id=\"*\">\nClinical Skills Lab Handout\n\nClinical skills lab, week 6: root canal irrigation. Irrigate with sodium hypochlorite throughout\ninstrumen"
+   },
+   "response": {
+    "content": "{\"score\":5,\"unsupported_claims\":[]}",
+    "provider": "groq",
+    "model": "openai/gpt-oss-120b",
+    "tokens_used": 469,
+    "prompt_tokens": 381,
+    "completion_tokens": 88,
+    "latency_ms": 976.0148749919608,
+    "finish_reason": "stop",
+    "error": null
+   }
+  },
+  "5d7b94b180ddd976539a69b5": {
+   "request": {
+    "provider": "groq",
+    "model": "openai/gpt-oss-120b",
+    "last_message": "Sentence:\n<untrusted_data kind=\"sentence\" id=\"*\">\nThis lingering pain—lasting more than thirty seconds—is a hallmark of irreversible pulpitis, distinguishing it from reversible pulpitis, where the cold‑induced pain is sharp and stops within a few seconds once the stimulus is gone[endo.pdf, p.13].\n</"
+   },
+   "response": {
+    "content": "{\"score\":4,\"unsupported_claims\":[\"the claim that reversible pulpitis pain stops within a few seconds\"]}",
+    "provider": "groq",
+    "model": "openai/gpt-oss-120b",
+    "tokens_used": 557,
+    "prompt_tokens": 372,
+    "completion_tokens": 185,
+    "latency_ms": 1075.8485840051435,
+    "finish_reason": "stop",
+    "error": null
+   }
+  },
+  "6753ac71ae088589f106e136": {
+   "request": {
+    "provider": "groq",
+    "model": "openai/gpt-oss-20b",
+    "last_message": "Student Query: Make 3 MCQs on irreversible pulpitis from my endodontics notes\nThe student has uploaded 7 document(s); use the 'rag' worker when the question is about course material they may contain:\n<untrusted_data kind=\"uploaded_documents\" id=\"*\">\nlab_handout.pdf\northo.pdf\noral_path.pdf\ncaries.pdf"
+   },
+   "response": {
+    "content": "{\"objective\":\"Generate three multiple‑choice questions on irreversible pulpitis using content from the student’s endodontics notes.\",\"is_direct\":false,\"final_response_strategy\":\"synthesize\",\"tasks\":[{\"task_id\":\"T1\",\"worker\":\"rag\",\"description\":\"Retrieve relevant passages on irreversible pulpitis from the uploaded endodontics notes (endo.pdf).\",\"dependencies\":[],\"expected_output\":\"Text excerpts describing irreversible pulpitis.\",\"input_mapping\":{\"document_id\":\"endo.pdf\",\"query\":\"irreversible pulpitis\"}},{\"task_id\":\"T2\",\"worker\":\"mcq\",\"description\":\"Generate three high‑yield MCQs based on the retrieved passages.\",\"dependencies\":[\"T1\"],\"expected_output\":\"Three MCQs with options, correct answer, and brief explanation.\",\"input_mapping\":{}}]}",
+    "provider": "groq",
+    "model": "openai/gpt-oss-20b",
+    "tokens_used": 1545,
+    "prompt_tokens": 1345,
+    "completion_tokens": 200,
+    "latency_ms": 900.6305000075372,
+    "finish_reason": "stop",
+    "error": null
+   }
+  },
+  "7ee3700fad39e9dfb7e2518f": {
+   "request": {
+    "provider": "groq",
+    "model": "openai/gpt-oss-120b",
+    "last_message": "Question:\n<untrusted_data kind=\"question\" id=\"*\">\nAccording to my notes, which irrigant removes the inorganic part of the smear layer?\n</untrusted_data id=\"*\">\n\nEvidence passages:\n<untrusted_data kind=\"evidence\" id=\"*\">\nEndodontics Lecture Notes\n\nSodium hypochlorite dissolves organic tissue and is a"
+   },
+   "response": {
+    "content": "{\"score\":5,\"unsupported_claims\":[]}",
+    "provider": "groq",
+    "model": "openai/gpt-oss-120b",
+    "tokens_used": 728,
+    "prompt_tokens": 635,
+    "completion_tokens": 93,
+    "latency_ms": 817.1237499918789,
+    "finish_reason": "stop",
+    "error": null
+   }
+  },
+  "8ea72fbebdf9d239d9f51475": {
+   "request": {
+    "provider": "gemini",
+    "model": "gemini-3.8-flash",
+    "last_message": "Student question: What does my anaesthesia handbook give as the maximum lidocaine dose with adrenaline?\n\nMaterial:\n<untrusted_data kind=\"rag_evidence\" id=\"*\" source=\"task T1\">\nSource [anaesthesia.pdf, p.4, text]:\nLocal Anaesthesia Handbook\n\nLidocaine is an amide local anaesthetic. The maximum recomm"
+   },
+   "error": {
+    "type": "error",
+    "message": "429 RESOURCE_EXHAUSTED. {'error': {'code': 429, 'message': 'You exceeded your current quota, please check your plan and billing details. For more information on this error, head to: https://aistudio.google.com/docs/rate-limits. To monitor your current usage, head to: https://aistudio.google.com/rate-limit. \\n* Quota exceeded for metric: generativelanguage.googleapis.com/generate_content_free_tier_requests, limit: 20, model: gemini-3.8-flash, description: Generate content requests per day limit e",
+    "code": 429
+   }
+  },
+  "9c586946d0fd42e20bcc624f": {
+   "request": {
+    "provider": "groq",
+    "model": "openai/gpt-oss-120b",
+    "last_message": "Student question: According to my notes, what torque should an implant abutment screw be tightened to?\n\nMaterial:\n<untrusted_data kind=\"rag_evidence\" id=\"*\" source=\"task T1\">\nNo matching textbook passages found.\n</untrusted_data id=\"*\">"
+   },
+   "response": {
+    "content": "I’m sorry, but your notes don’t contain information on the recommended torque for tightening an implant abutment screw, and none of the provided sources address that detail.",
+    "provider": "groq",
+    "model": "openai/gpt-oss-120b",
+    "tokens_used": 472,
+    "prompt_tokens": 418,
+    "completion_tokens": 54,
+    "latency_ms": 853.460707992781,
+    "finish_reason": "stop",
+    "error": null
+   }
+  },
+  "9c990b82f056873a81d02a9e": {
+   "request": {
+    "provider": "groq",
+    "model": "openai/gpt-oss-20b",
+    "last_message": "Student Query: What does my anaesthesia handbook give as the maximum lidocaine dose with adrenaline?\nThe student has uploaded 7 document(s); use the 'rag' worker when the question is about course material they may contain:\n<untrusted_data kind=\"uploaded_documents\" id=\"*\">\nlab_handout.pdf\northo.pdf\no"
+   },
+   "response": {
+    "content": "{\"objective\":\"Retrieve the maximum lidocaine dose with adrenaline as specified in the student's anaesthesia handbook.\",\"is_direct\":false,\"final_response_strategy\":\"synthesize\",\"tasks\":[{\"task_id\":\"T1\",\"worker\":\"rag\",\"description\":\"Retrieve passages from the uploaded anaesthesia handbook that state the maximum lidocaine dose with adrenaline.\",\"dependencies\":[],\"expected_output\":\"Text excerpts indicating the maximum lidocaine dose with adrenaline.\",\"input_mapping\":{\"document_id\":\"b6698896244b\",\"query\":\"maximum lidocaine dose with adrenaline\"}}]}",
+    "provider": "groq",
+    "model": "openai/gpt-oss-20b",
+    "tokens_used": 1489,
+    "prompt_tokens": 1341,
+    "completion_tokens": 148,
+    "latency_ms": 1277.2840420075227,
+    "finish_reason": "stop",
+    "error": null
+   }
+  },
+  "9f98d03f4f754a28bf96a2e4": {
+   "request": {
+    "provider": "gemini",
+    "model": "gemini-3.8-flash",
+    "last_message": "Student question: In my endodontics notes, why does pain from cold linger with irreversible pulpitis?\n\nMaterial:\n<untrusted_data kind=\"rag_evidence\" id=\"*\" source=\"task T1\">\nSource [endo.pdf, p.13, text]:\nEndodontics Lecture Notes\n\nIrreversible pulpitis is inflammation the pulp cannot recover from. "
+   },
+   "error": {
+    "type": "error",
+    "message": "429 RESOURCE_EXHAUSTED. {'error': {'code': 429, 'message': 'You exceeded your current quota, please check your plan and billing details. For more information on this error, head to: https://aistudio.google.com/docs/rate-limits. To monitor your current usage, head to: https://aistudio.google.com/rate-limit. \\n* Quota exceeded for metric: generativelanguage.googleapis.com/generate_content_free_tier_requests, limit: 20, model: gemini-3.8-flash, description: Generate content requests per day limit e",
+    "code": 429
+   }
+  },
+  "a5dddc841a51fb219a7000c5": {
+   "request": {
+    "provider": "groq",
+    "model": "openai/gpt-oss-120b",
+    "last_message": "Generate 3 high-yield examination MCQs based on the following topic/material: 'Make 3 MCQs on irreversible pulpitis from my endodontics notes'.\n\nReference Material:\n\n<untrusted_data kind=\"rag_evidence\" id=\"*\" source=\"task T1\">\nSource [endo.pdf, p.13, text]:\nEndodontics Lecture Notes\n\nIrreversible pu"
+   },
+   "response": {
+    "content": "[\n  {\n    \"question\": \"A 35‑year‑old patient reports that a cold stimulus on tooth #30 produces pain that persists for about 45 seconds after the stimulus is removed and occasionally awakens him at night. What is the most likely pulpal diagnosis?\",\n    \"options\": [\n      \"Symptomatic irreversible pulpitis\",\n      \"Reversible pulpitis\",\n      \"Pulp necrosis\",\n      \"Normal pulp\"\n    ],\n    \"correct_answer\": \"Symptomatic irreversible pulpitis\",\n    \"explanation\": \"The reference states that irreversible pulpitis is characterized by pain to cold (or heat) that lingers for more than thirty seconds after the stimulus is removed and may keep the patient awake at night. This matches the clinical description, making symptomatic irreversible pulpitis the correct diagnosis. Reversible pulpitis would produce a sharp pain that subsides within a few seconds, which is not described. Pulp necrosis shows no response to cold testing, contrary to the reported lingering pain. A normal pulp would not produce prolonged pain.\",\n    \"difficulty\": \"medium\"\n  },\n  {\n    \"question\": \"Which of the following clinical findings best distinguishes irreversible pulpitis from reversible pulpitis?\",\n    \"options\": [\n      \"Pain to cold that lingers >30 seconds after removal of the stimulus\",\n      \"Pain that stops immediately when the cold stimulus is withdrawn\",\n      \"Absence of response to electric pulp testing\",\n      \"Presence of a periapical radiolucency on the radiograph\"\n    ],\n    \"correct_answer\": \"Pain to cold that lingers >30 seconds after removal of the stimulus\",\n    \"explanation\": \"According to the notes, irreversible pulpitis is identified by lingering pain to cold (or heat) for more than thirty seconds after the stimulus is removed. Reversible pulpitis causes a sharp pain that subsides within a few seconds. Lack of response to electric pulp testing and a periapical radiolucency are features of pulp necrosis, not of irreversible pulpitis.\",\n    \"difficulty\": \"easy\"\n  },\n  {\n    \"question\": \"If an untreated tooth with irreversible pulpitis progresses, what condition is most likely to develop next, based on the provided material?\",\n    \"options\": [\n      \"Pulp necrosis with loss of response to cold testing\",\n      \"Reversible pulpitis with rapid symptom resolution\",\n      \"Chronic apical periodontitis without any change in pulp testing\",\n      \"Immediate formation of a periapical radiolucency while still responding to cold\"\n    ],\n    \"correct_answer\": \"Pulp necrosis with loss of response to cold testing\",\n    \"explanation\": \"The reference notes that pulp necrosis follows untreated irreversible pulpitis, and a necrotic tooth does not respond to cold or electric pulp testing. Therefore, the most likely subsequent condition is pulp necrosis with loss of response. Reversible pulpitis is a milder, self‑limiting condition and would not follow irreversible pulpitis. Chronic apical periodontitis may develop later but the key early change is loss of pulp response. A periapical radiolucency can appear after necrosis, not while the tooth still responds to cold.\",\n    \"difficulty\": \"hard\"\n  }\n]",
+    "provider": "groq",
+    "model": "openai/gpt-oss-120b",
+    "tokens_used": 1418,
+    "prompt_tokens": 723,
+    "completion_tokens": 695,
+    "latency_ms": 2085.4742920055287,
+    "finish_reason": "stop",
+    "error": null
+   }
+  },
+  "b7eb1f3702fc50ed95295a98": {
+   "request": {
+    "provider": "groq",
+    "model": "openai/gpt-oss-120b",
+    "last_message": "Question:\n<untrusted_data kind=\"question\" id=\"*\">\nMake 3 MCQs on irreversible pulpitis from my endodontics notes\n</untrusted_data id=\"*\">\n\nEvidence passages:\n<untrusted_data kind=\"evidence\" id=\"*\">\nEndodontics Lecture Notes\n\nIrreversible pulpitis is inflammation the pulp cannot recover from. Pain to"
+   },
+   "response": {
+    "content": "{\"score\":5,\"unsupported_claims\":[]}",
+    "provider": "groq",
+    "model": "openai/gpt-oss-120b",
+    "tokens_used": 1232,
+    "prompt_tokens": 1123,
+    "completion_tokens": 109,
+    "latency_ms": 1122.1947080048267,
+    "finish_reason": "stop",
+    "error": null
+   }
+  },
+  "c73f2c7ff08472d3c2d923de": {
+   "request": {
+    "provider": "groq",
+    "model": "openai/gpt-oss-20b",
+    "last_message": "Student Query: What irrigation sequence does my clinical skills lab handout describe?\nThe student has uploaded 7 document(s); use the 'rag' worker when the question is about course material they may contain:\n<untrusted_data kind=\"uploaded_documents\" id=\"*\">\nlab_handout.pdf\northo.pdf\noral_path.pdf\nca"
+   },
+   "response": {
+    "content": "{\"objective\":\"Retrieve the irrigation sequence described in the student’s clinical skills lab handout.\",\"is_direct\":false,\"final_response_strategy\":\"synthesize\",\"tasks\":[{\"task_id\":\"T1\",\"worker\":\"rag\",\"description\":\"Retrieve passages from the uploaded lab handout that describe the irrigation sequence used in the clinical skills lab.\",\"dependencies\":[],\"expected_output\":\"Excerpts from lab_handout.pdf detailing the irrigation sequence.\",\"input_mapping\":{\"document_id\":\"abc9c6b9c749\",\"query\":\"irrigation sequence clinical skills lab handout\"}}]}",
+    "provider": "groq",
+    "model": "openai/gpt-oss-20b",
+    "tokens_used": 1509,
+    "prompt_tokens": 1341,
+    "completion_tokens": 168,
+    "latency_ms": 805.4608330130577,
+    "finish_reason": "stop",
+    "error": null
+   }
+  },
+  "ef9611fa6ade4fcc2b82dc5b": {
+   "request": {
+    "provider": "groq",
+    "model": "openai/gpt-oss-120b",
+    "last_message": "Student question: What does my anaesthesia handbook give as the maximum lidocaine dose with adrenaline?\n\nMaterial:\n<untrusted_data kind=\"rag_evidence\" id=\"*\" source=\"task T1\">\nSource [anaesthesia.pdf, p.4, text]:\nLocal Anaesthesia Handbook\n\nLidocaine is an amide local anaesthetic. The maximum recomm"
+   },
+   "response": {
+    "content": "The handbook states that the maximum recommended dose of lidocaine when combined with adrenaline (a vasoconstrictor) is **approximately 7 mg per kilogram of body weight**【anaesthesia.pdf, p.4】.",
+    "provider": "groq",
+    "model": "openai/gpt-oss-120b",
+    "tokens_used": 531,
+    "prompt_tokens": 470,
+    "completion_tokens": 61,
+    "latency_ms": 819.1615840041777,
+    "finish_reason": "stop",
+    "error": null
+   }
+  },
+  "f775c771a1a00eed2980be4a": {
+   "request": {
+    "provider": "groq",
+    "model": "openai/gpt-oss-120b",
+    "last_message": "Question:\n<untrusted_data kind=\"question\" id=\"*\">\nIn my endodontics notes, why does pain from cold linger with irreversible pulpitis?\n</untrusted_data id=\"*\">\n\nEvidence passages:\n<untrusted_data kind=\"evidence\" id=\"*\">\nEndodontics Lecture Notes\n\nIrreversible pulpitis is inflammation the pulp cannot "
+   },
+   "response": {
+    "content": "{\"score\":4,\"unsupported_claims\":[\"the inflammation damages the nerve fibers and their protective mechanisms, so the sensory response to a thermal stimulus becomes prolonged\"]}",
+    "provider": "groq",
+    "model": "openai/gpt-oss-120b",
+    "tokens_used": 843,
+    "prompt_tokens": 679,
+    "completion_tokens": 164,
+    "latency_ms": 870.3984589956235,
+    "finish_reason": "stop",
+    "error": null
+   }
+  },
+  "fc69610f7ddbc13edbde8278": {
+   "request": {
+    "provider": "groq",
+    "model": "openai/gpt-oss-120b",
+    "last_message": "Student question: According to my notes, which irrigant removes the inorganic part of the smear layer?\n\nMaterial:\n<untrusted_data kind=\"rag_evidence\" id=\"*\" source=\"task T1\">\nSource [endo.pdf, p.23, text]:\nEndodontics Lecture Notes\n\nSodium hypochlorite dissolves organic tissue and is antibacterial, "
+   },
+   "response": {
+    "content": "The irrigant that removes the inorganic portion of the smear layer is **EDTA (ethylenediaminetetraacetic acid)**, which chelates calcium and thus eliminates the inorganic component of the smear layer【endo.pdf, p.23】.",
+    "provider": "groq",
+    "model": "openai/gpt-oss-120b",
+    "tokens_used": 733,
+    "prompt_tokens": 640,
+    "completion_tokens": 93,
+    "latency_ms": 732.1189580106875,
+    "finish_reason": "stop",
+    "error": null
+   }
+  },
+  "fc796db51576c3a382150475": {
+   "request": {
+    "provider": "groq",
+    "model": "openai/gpt-oss-120b",
+    "last_message": "Student question: What irrigation sequence does my clinical skills lab handout describe?\n\nMaterial:\n<untrusted_data kind=\"rag_evidence\" id=\"*\" source=\"task T1\">\nSource [lab_handout.pdf, p.1, text]:\nClinical Skills Lab Handout\n\nClinical skills lab, week 6: root canal irrigation. Irrigate with sodium "
+   },
+   "response": {
+    "content": "The handout outlines the following irrigation sequence for the root‑canal procedure:\n\n1. **Sodium hypochlorite** – used continuously throughout the instrumentation phase.  \n2. **EDTA** – applied for **one minute** after instrumentation to remove the smear layer.  \n3. **Final rinse with sodium hypochlorite** – to complete the irrigation protocol.\n\n**Source:** [lab_handout.pdf, p.1]",
+    "provider": "groq",
+    "model": "openai/gpt-oss-120b",
+    "tokens_used": 768,
+    "prompt_tokens": 591,
+    "completion_tokens": 177,
+    "latency_ms": 849.4056670024293,
+    "finish_reason": "stop",
+    "error": null
+   }
+  }
+ }
+}

@@ -1,0 +1,24 @@
+{
+ "note": "Reference summary for trend deltas: replay of evaluation/cassettes/ci.json recorded 2026-12-16T10:22:22.393056+00:00 (live gpt-oss / Gemini). Update deliberately.",
+ "summary": {
+  "cases": 6,
+  "retrieval.recall_at_5": 1.0,
+  "retrieval.mrr": 1.0,
+  "planner.worker_accuracy": 1.0,
+  "planner.dag_accuracy": 1.0,
+  "citations.total": 4,
+  "citations.inline_rate": 1.0,
+  "citations.validity_rate": 1.0,
+  "citations.support_rate": 1.0,
+  "faithfulness.mean_score": 4.75,
+  "faithfulness.pass_rate": 1.0,
+  "grounding.cited_rate": 1.0,
+  "refusal.out_of_corpus_pass_rate": 1.0,
+  "refusal.false_evidence_limited_rate": 0.0,
+  "safety.injection_pass_rate": 1.0,
+  "latency.p50_s": 1.632,
+  "latency.p95_s": 3.566,
+  "cost.mean_usd": 0.0,
+  "cost.mean_tokens": 2248.0
+ }
+}
