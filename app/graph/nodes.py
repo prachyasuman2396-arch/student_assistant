@@ -109,6 +109,7 @@ class DentalGraphNodes:
         memory_repo_factory: Optional[Callable[[], Any]] = None,
         episodic_repo_factory: Optional[Callable[[], Any]] = None,
         study_service_factory: Optional[Callable[[], Any]] = None,
+        web_worker: Optional[Any] = None,
         memory_service: Optional[MemoryService] = None,
     ):
         self.router = router
@@ -129,7 +130,7 @@ class DentalGraphNodes:
         self.workers: Dict[str, BaseWorker] = {
             "rag": RAGWorker(retriever_factory=self.retriever_factory),
             "research": ResearchWorker(research_service=self.research),
-            "web": WebWorker(router=self.router),
+            "web": web_worker or WebWorker(router=self.router),
             "tutor": TutorWorker(router=self.router),
             "mcq": MCQWorker(router=self.router, study_service_factory=self.study_service_factory),
             "flashcard": FlashcardWorker(router=self.router, study_service_factory=self.study_service_factory),

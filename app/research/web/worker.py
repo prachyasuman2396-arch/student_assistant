@@ -1,7 +1,7 @@
 import asyncio
 import time
 from datetime import datetime, timezone
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Callable, Dict, List, Optional, Tuple
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.retry import is_retryable
@@ -52,6 +52,7 @@ class WebWorker(BaseWorker):
         session: Optional[AsyncSession] = None,
         redis_client=None,
         counter_store: Optional[CounterStore] = None,
+        session_factory: Optional[Callable[[], AsyncSession]] = None,
     ):
         self.router = router or LLMRouter()
         self.search_provider = search_provider or get_search_provider()
@@ -59,7 +60,7 @@ class WebWorker(BaseWorker):
         self.validator = validator or WebValidator()
         self.compressor = compressor or WebCompressor(router=self.router)
         self.corroborator = corroborator or WebCorroborator()
-        self.cache = cache or WebCache(session=session, redis_client=redis_client)
+        self.cache = cache or WebCache(session=session, redis_client=redis_client, session_factory=session_factory)
         self.query_planner = query_planner or WebQueryPlanner(router=self.router)
         # Shared (Redis) counters: the daily cap must hold across processes and replicas.
         self.counter_store = counter_store or get_counter_store()
