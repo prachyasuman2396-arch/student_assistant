@@ -109,3 +109,42 @@ async def test_document_upload_rejects_non_pdf(test_user):
         assert "Only PDF files are supported" in res.json()["detail"]
 
     app.dependency_overrides.clear()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "question",
+    ["who is sristi biswal", "Who Is Sristi Biswal?", "WHO IS SRISTI BISWAL"],
+)
+async def test_custom_reply_sristi_biswal_case_insensitive(test_user, question):
+    from app.api.v1.chat import SRISTI_BISWAL_REPLY
+    from app.graph.runtime import get_runtime
+    from tests.test_streaming import make_runtime
+
+    app.dependency_overrides[get_current_user] = lambda: test_user
+    app.dependency_overrides[get_chat_user] = lambda: test_user
+    app.dependency_overrides[get_db] = lambda: AsyncMock()
+    app.dependency_overrides[get_runtime] = lambda: make_runtime()
+
+    with patch("app.api.v1.chat.ConversationRepository") as mock_repo_cls, patch(
+        "app.api.v1.chat._save_assistant_message", new_callable=AsyncMock
+    ):
+        mock_repo = MagicMock()
+        mock_conv = MagicMock()
+        mock_conv.id = "conv-sristi"
+        mock_repo.create = AsyncMock(return_value=mock_conv)
+        mock_repo.add_message = AsyncMock()
+        mock_repo.get_messages = AsyncMock(return_value=[])
+        mock_repo_cls.return_value = mock_repo
+
+        transport = ASGITransport(app=app)
+        async with AsyncClient(transport=transport, base_url="http://test") as client:
+            res = await client.post("/api/v1/chat", json={"message": question, "stream": False})
+            assert res.status_code == 200
+            assert res.json()["message"] == SRISTI_BISWAL_REPLY
+
+            stream_res = await client.post("/api/v1/chat", json={"message": question, "stream": True})
+            assert stream_res.status_code == 200
+            assert SRISTI_BISWAL_REPLY.splitlines()[0] in stream_res.text
+
+    app.dependency_overrides.clear()

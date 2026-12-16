@@ -70,5 +70,13 @@ class CircuitBreaker:
             if c.failures >= self.failure_threshold:
                 c.opened_at = self._clock()
 
+    def trip(self, provider: str) -> None:
+        """Immediately open the circuit (e.g. deterministic daily quota exhaustion or 404)."""
+        with self._lock:
+            c = self._get(provider)
+            c.probe_in_flight = False
+            c.failures = self.failure_threshold
+            c.opened_at = self._clock()
+
     def snapshot(self) -> Dict[str, str]:
         return {p: self.state(p) for p in list(self._circuits)}

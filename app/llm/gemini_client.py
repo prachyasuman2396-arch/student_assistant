@@ -122,6 +122,12 @@ class GeminiClient(BaseLLMClient):
             except APIError as e:
                 # Check for 429 quota exhaustion or 5xx
                 status_code = getattr(e, "code", None)
+                text = str(e).lower()
+                if status_code == 429 and any(
+                    marker in text for marker in ("per day", "resource_exhausted", "exceeded your current quota")
+                ):
+                    logger.error(f"[Gemini quota exhausted] model={target_model}: {e}")
+                    raise
                 if status_code in (429, 500, 503, 504):
                     retries += 1
                     logger.warning(

@@ -1,9 +1,8 @@
 "use client";
 
-import React, { useState, useEffect, useRef, useMemo, useCallback, useSyncExternalStore } from "react";
+import React, { useState, useEffect, useRef, useCallback } from "react";
 import { Sidebar } from "./Sidebar";
 import { ChatHeader } from "./ChatHeader";
-import { ContextTelemetryPanel } from "./ContextTelemetryPanel";
 import { MobileBottomNav, MobileTab } from "./MobileBottomNav";
 import { ChatView } from "../chat/ChatView";
 import { AmbientBackground } from "../visual/AmbientBackground";
@@ -30,22 +29,10 @@ export function AppShell() {
   const [conversations, setConversations] = useState<ConversationItem[]>([]);
   const [currentConversationId, setCurrentConversationId] = useState<string | null>(null);
   const [messages, setMessages] = useState<ChatMessage[]>([]);
-  const [documents, setDocuments] = useState<StudyDocument[]>([]);
   const [attachedDoc, setAttachedDoc] = useState<{ id: string; filename: string } | null>(null);
   const [isLoading, setIsLoading] = useState(false);
   const [streamStatus, setStreamStatus] = useState<string | undefined>(undefined);
   const [isSidebarOpen, setIsSidebarOpen] = useState(false);
-  const isDesktop = useSyncExternalStore(
-    (onStoreChange) => {
-      if (typeof window === "undefined") return () => {};
-      window.addEventListener("resize", onStoreChange);
-      return () => window.removeEventListener("resize", onStoreChange);
-    },
-    () => (typeof window !== "undefined" ? window.innerWidth >= 1280 : true),
-    () => true
-  );
-  const [contextPanelOverride, setContextPanelOverride] = useState<boolean | null>(null);
-  const isContextPanelOpen = contextPanelOverride ?? isDesktop;
   const [isSearchOpen, setIsSearchOpen] = useState(false);
   const [isStudyModalOpen, setIsStudyModalOpen] = useState(false);
   const [isLibraryModalOpen, setIsLibraryModalOpen] = useState(false);
@@ -68,40 +55,42 @@ export function AppShell() {
     setMobileTab("chat");
   }, []);
 
-  const checkHealthAndInit = useCallback(async () => {
-    const health = await studyApi.checkHealth();
-    setHealthStatus(health);
-    if (health.status === "offline") {
-      setErrorBanner({
-        message: `Backend unreachable at ${API_BASE_URL}. Start the FastAPI server or check NEXT_PUBLIC_API_BASE_URL.`,
-      });
-    } else {
-      setErrorBanner(null);
-    }
+  const checkHealthAndInit = useCallback(
+    async (options?: { openLatestConversation?: boolean }) => {
+      const openLatest = options?.openLatestConversation ?? true;
+      const health = await studyApi.checkHealth();
+      setHealthStatus(health);
+      if (health.status === "offline") {
+        setErrorBanner({
+          message: `Backend unreachable at ${API_BASE_URL}. Start the FastAPI server or check NEXT_PUBLIC_API_BASE_URL.`,
+        });
+      } else {
+        setErrorBanner(null);
+      }
 
-    if (!(await studyApi.ensureSession())) {
-      return;
-    }
+      if (!(await studyApi.ensureSession())) {
+        return;
+      }
 
-    const me = await studyApi.getMe();
-    if (!me) {
-      setAuthUser(null);
-      return;
-    }
+      const me = await studyApi.getMe();
+      if (!me) {
+        setAuthUser(null);
+        return;
+      }
 
-    setAuthUser(me);
-    const [prof, convs, docs] = await Promise.all([
-      studyApi.getProfile(),
-      studyApi.getConversations(),
-      studyApi.getDocuments(),
-    ]);
-    setUserProfile(prof);
-    setConversations(convs);
-    setDocuments(docs);
-    if (convs.length > 0) {
-      await selectConversation(convs[0].id);
-    }
-  }, [selectConversation]);
+      setAuthUser(me);
+      const [prof, convs] = await Promise.all([
+        studyApi.getProfile(),
+        studyApi.getConversations(),
+      ]);
+      setUserProfile(prof);
+      setConversations(convs);
+      if (openLatest && convs.length > 0) {
+        await selectConversation(convs[0].id);
+      }
+    },
+    [selectConversation]
+  );
 
   useEffect(() => {
     let cancelled = false;
@@ -123,15 +112,13 @@ export function AppShell() {
       }
 
       setAuthUser(me);
-      const [prof, convs, docs] = await Promise.all([
+      const [prof, convs] = await Promise.all([
         studyApi.getProfile(),
         studyApi.getConversations(),
-        studyApi.getDocuments(),
       ]);
       if (cancelled) return;
       setUserProfile(prof);
       setConversations(convs);
-      setDocuments(docs);
       if (convs.length > 0) {
         const msgs = await studyApi.getMessages(convs[0].id);
         if (!cancelled) {
@@ -147,8 +134,13 @@ export function AppShell() {
   }, []);
 
   const handleAuthSuccess = async () => {
+    abortControllerRef.current?.abort();
+    setCurrentConversationId(null);
+    setMessages([]);
     setErrorBanner(null);
-    await checkHealthAndInit();
+    setIsSidebarOpen(false);
+    setMobileTab("chat");
+    await checkHealthAndInit({ openLatestConversation: false });
   };
 
   const handleLogout = () => {
@@ -156,7 +148,6 @@ export function AppShell() {
     setAuthUser(null);
     setUserProfile(null);
     setConversations([]);
-    setDocuments([]);
     setMessages([]);
     setCurrentConversationId(null);
   };
@@ -194,14 +185,19 @@ export function AppShell() {
     setErrorBanner(null);
     let hasReceivedToken = false;
 
+    const effectiveConversationId =
+      currentConversationId && !(authUser && currentConversationId.startsWith("guest-"))
+        ? currentConversationId
+        : undefined;
+
     try {
       await studyApi.streamChat(
         text,
-        currentConversationId || undefined,
+        effectiveConversationId,
         documentId,
         {
           onStart: async (data) => {
-            if (!currentConversationId && data.conversation_id) {
+            if (!effectiveConversationId && data.conversation_id) {
               setCurrentConversationId(data.conversation_id);
               if (authUser) {
                 const updatedConvs = await studyApi.getConversations();
@@ -358,21 +354,12 @@ export function AppShell() {
   };
 
   const handleUploadDocument = async (file: File): Promise<StudyDocument> => {
-    const doc = await studyApi.uploadDocument(file);
-    setDocuments((prev) => [doc, ...prev]);
-    return doc;
+    return await studyApi.uploadDocument(file);
   };
-
-  const latestAssistantMessage = useMemo(() => {
-    for (let i = messages.length - 1; i >= 0; i--) {
-      if (messages[i].role === "assistant") return messages[i];
-    }
-    return undefined;
-  }, [messages]);
 
   const currentTitle =
     conversations.find((c) => c.id === currentConversationId)?.title ||
-    (messages.length > 0 ? "Active Research Session" : "New Chat");
+    (messages.length > 0 ? "Active Chat" : "New Chat");
 
   const handleMobileTab = (tab: MobileTab) => {
     setMobileTab(tab);
@@ -392,10 +379,10 @@ export function AppShell() {
   };
 
   return (
-    <div className="relative flex h-screen w-screen overflow-hidden bg-[#07090E] text-[#F8FAFC]">
+    <div className="relative flex h-screen w-screen overflow-hidden bg-[#000000] text-[#F8FAFC]">
       <AmbientBackground />
 
-      {/* Left Sidebar (260px on xl, drawer on < xl) */}
+      {/* Left Sidebar */}
       <Sidebar
         conversations={conversations}
         currentConversationId={currentConversationId}
@@ -413,7 +400,7 @@ export function AppShell() {
         onToggleOpen={() => setIsSidebarOpen((prev) => !prev)}
       />
 
-      {/* Center Chat Workspace (Fluid) */}
+      {/* Main Chat Workspace */}
       <div className="relative z-10 flex-1 flex flex-col min-w-0 h-full overflow-hidden">
         <ChatHeader
           title={currentTitle}
@@ -421,10 +408,7 @@ export function AppShell() {
           onSelectModel={setSelectedModel}
           onOpenSidebar={() => setIsSidebarOpen(true)}
           onToggleSearch={() => setIsSearchOpen((prev) => !prev)}
-          onToggleHistory={() => setIsSidebarOpen((prev) => !prev)}
-          onToggleContextPanel={() => setContextPanelOverride(!isContextPanelOpen)}
           onOpenSettings={() => (authUser ? setIsSettingsOpen(true) : setIsAuthModalOpen(true))}
-          isContextPanelOpen={isContextPanelOpen}
           isBackendOnline={healthStatus.status !== "offline"}
         />
 
@@ -449,26 +433,6 @@ export function AppShell() {
           onCloseSearch={() => setIsSearchOpen(false)}
         />
       </div>
-
-      {/* Right Context & Telemetry Panel (280px collapsible on xl, drawer on < xl) */}
-      <ContextTelemetryPanel
-        isOpen={isContextPanelOpen}
-        onClose={() => setContextPanelOverride(false)}
-        conversationId={currentConversationId}
-        latestAssistantMessage={latestAssistantMessage}
-        documents={documents}
-        activeDocumentId={attachedDoc?.id}
-        onSelectDocument={(docId) => {
-          if (!docId) {
-            setAttachedDoc(null);
-            return;
-          }
-          const found = documents.find((d) => d.id === docId);
-          if (found) setAttachedDoc({ id: found.id, filename: found.filename });
-        }}
-        healthStatus={healthStatus}
-        selectedModelProfile={selectedModel}
-      />
 
       {/* Mobile Bottom Navigation (< 768px) */}
       <MobileBottomNav activeTab={mobileTab} onSelectTab={handleMobileTab} />

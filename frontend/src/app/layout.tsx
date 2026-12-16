@@ -22,9 +22,9 @@ const jetbrainsMono = JetBrains_Mono({
 });
 
 export const metadata: Metadata = {
-  title: "Presum AI — Intelligent Study & Research Workspace",
+  title: "Presum AI — 3D Glassmorphic AI Workspace",
   description:
-    "Dark obsidian AI study & research workspace powered by dual-LLM routing, hybrid document RAG, scholarly research, and live telemetry.",
+    "High-contrast pitch-black, neon pink, and champagne gold 3D glassmorphic AI workspace powered by dual-LLM routing and hybrid document RAG.",
 };
 
 export default function RootLayout({
@@ -35,7 +35,7 @@ export default function RootLayout({
   return (
     <html lang="en" className="dark" suppressHydrationWarning>
       <body
-        className={`${inter.variable} ${plusJakarta.variable} ${jetbrainsMono.variable} antialiased bg-[#07090E] text-[#F8FAFC] selection:bg-[#10B981]/30 selection:text-[#00E676]`}
+        className={`${inter.variable} ${plusJakarta.variable} ${jetbrainsMono.variable} antialiased bg-[#000000] text-[#F8FAFC] selection:bg-[#FF2E93]/35 selection:text-[#F4E2C7]`}
       >
         <ThemeProvider>{children}</ThemeProvider>
       </body>

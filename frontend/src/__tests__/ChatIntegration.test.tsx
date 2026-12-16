@@ -2,6 +2,7 @@ import React from "react";
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { render, screen, fireEvent, waitFor } from "@testing-library/react";
 import { AppShell } from "@/components/layout/AppShell";
+import { studyApi } from "@/services/api";
 
 function createSSEStream(events: Array<{ event: string; data: Record<string, unknown> }>) {
   const encoder = new TextEncoder();
@@ -20,7 +21,9 @@ function createSSEStream(events: Array<{ event: string; data: Record<string, unk
 describe("Presum AI Backend Integration & State Flows", () => {
   const originalFetch = global.fetch;
 
-  beforeEach(() => {
+  beforeEach(async () => {
+    global.fetch = vi.fn().mockResolvedValue(new Response(null, { status: 204 })) as unknown as typeof fetch;
+    await studyApi.logout();
     Object.defineProperty(window, "innerWidth", {
       writable: true,
       configurable: true,
@@ -236,7 +239,7 @@ describe("Presum AI Backend Integration & State Flows", () => {
     return fetchMock;
   }
 
-  it("loads session history, streams SSE tokens, renders citations, and updates right-panel telemetry", async () => {
+  it("loads session history, streams SSE tokens, and renders citations on the assistant card", async () => {
     setupAuthenticatedMocks();
     render(<AppShell />);
 
@@ -245,12 +248,7 @@ describe("Presum AI Backend Integration & State Flows", () => {
       expect(screen.getByText("Stage III involves CAL >= 5 mm and tooth loss <= 4 teeth.")).toBeInTheDocument();
     });
 
-    // Telemetry reflects initial message
-    expect(screen.getByTestId("telemetry-model")).toHaveTextContent("openai/gpt-oss-120b");
-    expect(screen.getByTestId("telemetry-latency")).toHaveTextContent("520 ms");
-    expect(screen.getByTestId("telemetry-tokens")).toHaveTextContent("310");
-
-    // Send a new chat message and verify SSE streaming + telemetry update
+    // Send a new chat message and verify SSE streaming + citations
     const input = screen.getByPlaceholderText("Ask Presum anything...");
     fireEvent.change(input, { target: { value: "How does fluoride prevent caries?" } });
     fireEvent.click(screen.getByRole("button", { name: "Send message" }));
@@ -259,13 +257,13 @@ describe("Presum AI Backend Integration & State Flows", () => {
       expect(screen.getByText("Fluoride remineralizes enamel [Carranza, p.45].")).toBeInTheDocument();
     });
 
-    expect(screen.getByTestId("telemetry-model")).toHaveTextContent("gemini-3.8-flash");
-    expect(screen.getByTestId("telemetry-latency")).toHaveTextContent("642 ms");
-    expect(screen.getByTestId("telemetry-citations")).toHaveTextContent("2");
-    expect(screen.getAllByText("Fluoride Varnish Trial")).toHaveLength(2);
+    expect(screen.getByText("Fluoride Varnish Trial")).toBeInTheDocument();
+    expect(screen.queryByText("Layout Spec")).not.toBeInTheDocument();
+    expect(screen.queryByText("gemini · gemini-3.8-flash")).not.toBeInTheDocument();
+    expect(screen.queryByText("642 ms")).not.toBeInTheDocument();
   });
 
-  it("switches conversations from RECENT CHATS and collapses/expands right telemetry panel", async () => {
+  it("switches conversations from RECENT CHATS", async () => {
     setupAuthenticatedMocks();
     render(<AppShell />);
 
@@ -278,15 +276,6 @@ describe("Presum AI Backend Integration & State Flows", () => {
     await waitFor(() => {
       expect(screen.getByText("Irreversible pulpitis exhibits lingering thermal pain.")).toBeInTheDocument();
     });
-    expect(screen.getByTestId("telemetry-model")).toHaveTextContent("gemini-3.8-flash");
-
-    // Toggle right context panel closed and open again
-    const toggleBtn = screen.getByRole("button", { name: "Toggle context and telemetry panel" });
-    fireEvent.click(toggleBtn);
-    expect(screen.queryByTestId("telemetry-model")).not.toBeInTheDocument();
-
-    fireEvent.click(toggleBtn);
-    expect(screen.getByTestId("telemetry-model")).toBeInTheDocument();
   });
 
   it("displays graceful error banner when backend chat returns 500 or fails network", async () => {
@@ -316,23 +305,153 @@ describe("Presum AI Backend Integration & State Flows", () => {
     expect(screen.getByText("Offline")).toBeInTheDocument();
   });
 
-  it("regenerates an assistant response and surfaces Sign In CTA on 401", async () => {
-    const fetchMock = setupAuthenticatedMocks();
+  it("surfaces 401 auth prompt when backend requires sign-in", async () => {
+    global.fetch = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.endsWith("/health")) {
+        return new Response(JSON.stringify({ status: "healthy" }), { status: 200 });
+      }
+      if (url.endsWith("/api/v1/auth/refresh")) {
+        return new Response(JSON.stringify({ detail: "Please sign in again." }), { status: 401 });
+      }
+      if (url.endsWith("/api/v1/chat")) {
+        return new Response(JSON.stringify({ detail: "Please sign in to use the assistant." }), { status: 401 });
+      }
+      return new Response(JSON.stringify({}), { status: 404 });
+    }) as unknown as typeof fetch;
+
     render(<AppShell />);
 
-    await waitFor(() => {
-      expect(screen.getByText("Stage III involves CAL >= 5 mm and tooth loss <= 4 teeth.")).toBeInTheDocument();
-    });
-
-    const regenBtn = screen.getByRole("button", { name: /Regenerate/i });
-    fireEvent.click(regenBtn);
+    const input = screen.getByPlaceholderText("Ask Presum anything...");
+    fireEvent.change(input, { target: { value: "Hello" } });
+    fireEvent.click(screen.getByRole("button", { name: "Send message" }));
 
     await waitFor(() => {
-      expect(screen.getByText("Fluoride remineralizes enamel [Carranza, p.45].")).toBeInTheDocument();
+      expect(screen.getByRole("alert")).toHaveTextContent("Please sign in to use the assistant.");
     });
-    expect(fetchMock).toHaveBeenCalledWith(
-      expect.stringContaining("/api/v1/chat"),
-      expect.objectContaining({ method: "POST" })
-    );
+    expect(screen.getByRole("button", { name: /^Sign In$/i })).toBeInTheDocument();
+  });
+
+  it("redirects to a fresh New Chat after logging in from a guest session instead of reusing guest-* conversation_id", async () => {
+    let loggedIn = false;
+    const chatBodies: Array<Record<string, unknown>> = [];
+
+    global.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url.endsWith("/health")) {
+        return new Response(JSON.stringify({ status: "healthy" }), { status: 200 });
+      }
+      if (url.endsWith("/api/v1/auth/refresh")) {
+        if (!loggedIn) {
+          return new Response(JSON.stringify({ detail: "Please sign in again." }), { status: 401 });
+        }
+        return new Response(
+          JSON.stringify({
+            access_token: "auth-jwt",
+            token_type: "bearer",
+            expires_in: 900,
+            user_id: "usr-2",
+            email: "sristi@example.com",
+            full_name: "DR. Sristi Biswal",
+            academic_level: "BDS Student",
+          }),
+          { status: 200 }
+        );
+      }
+      if (url.endsWith("/api/v1/auth/login")) {
+        loggedIn = true;
+        return new Response(
+          JSON.stringify({
+            access_token: "auth-jwt",
+            token_type: "bearer",
+            expires_in: 900,
+            user_id: "usr-2",
+            email: "sristi@example.com",
+            full_name: "DR. Sristi Biswal",
+            academic_level: "BDS Student",
+          }),
+          { status: 200 }
+        );
+      }
+      if (url.endsWith("/api/v1/auth/me")) {
+        return new Response(
+          JSON.stringify({
+            id: "usr-2",
+            email: "sristi@example.com",
+            full_name: "DR. Sristi Biswal",
+            academic_level: "BDS Student",
+            is_active: true,
+          }),
+          { status: 200 }
+        );
+      }
+      if (url.endsWith("/api/v1/profile")) {
+        return new Response(JSON.stringify({ id: "p-2", user_id: "usr-2", learning_goals: [], preferences_json: {} }), { status: 200 });
+      }
+      if (url.endsWith("/api/v1/conversations")) {
+        return new Response(JSON.stringify([]), { status: 200 });
+      }
+      if (url.endsWith("/api/v1/chat")) {
+        const body = JSON.parse(String(init?.body || "{}"));
+        chatBodies.push(body);
+        if (!loggedIn && chatBodies.length === 1) {
+          return new Response(
+            createSSEStream([
+              { event: "message_start", data: { conversation_id: "guest-abc-123" } },
+              { event: "message_end", data: { conversation_id: "guest-abc-123", answer: "Guest reply 1", latency_ms: 100, citations: {} } },
+            ]),
+            { status: 200, headers: { "Content-Type": "text/event-stream" } }
+          );
+        }
+        if (!loggedIn) {
+          return new Response(
+            JSON.stringify({ detail: "Guest limit reached: 10 questions per hour." }),
+            { status: 429, headers: { "Content-Type": "application/json" } }
+          );
+        }
+        return new Response(
+          createSSEStream([
+            { event: "message_start", data: { conversation_id: "conv-new-1" } },
+            { event: "message_end", data: { conversation_id: "conv-new-1", answer: "Authenticated reply!", latency_ms: 90, citations: {} } },
+          ]),
+          { status: 200, headers: { "Content-Type": "text/event-stream" } }
+        );
+      }
+      return new Response(JSON.stringify({}), { status: 404 });
+    }) as unknown as typeof fetch;
+
+    render(<AppShell />);
+
+    const input = screen.getByPlaceholderText("Ask Presum anything...");
+    fireEvent.change(input, { target: { value: "Guest question 1" } });
+    fireEvent.click(screen.getByRole("button", { name: "Send message" }));
+
+    await waitFor(() => {
+      expect(screen.getByText("Guest reply 1")).toBeInTheDocument();
+    });
+
+    // Sign in from sidebar
+    fireEvent.click(screen.getByRole("button", { name: /Sign In \/ Register/i }));
+    fireEvent.change(screen.getByLabelText("Email Address"), { target: { value: "sristi@example.com" } });
+    fireEvent.change(screen.getByLabelText("Password"), { target: { value: "correct horse battery staple" } });
+    const signInButtons = screen.getAllByRole("button", { name: /^Sign In$/i });
+    fireEvent.click(signInButtons[signInButtons.length - 1]);
+
+    // Redirected to clean New Chat (guest chat cleared)
+    await waitFor(() => {
+      expect(screen.queryByText("Guest reply 1")).not.toBeInTheDocument();
+      expect(screen.getByText("Ask Presum anything.")).toBeInTheDocument();
+    });
+
+    // Next chat sends without guest-* conversation_id
+    fireEvent.change(screen.getByPlaceholderText("Ask Presum anything..."), {
+      target: { value: "Authenticated question" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Send message" }));
+
+    await waitFor(() => {
+      expect(screen.getByText("Authenticated reply!")).toBeInTheDocument();
+    });
+    expect(chatBodies[1].conversation_id).toBeUndefined();
   });
 });

@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useRef, useState, useEffect } from "react";
-import { ArrowUp, Paperclip, Mic, MicOff, Square, X } from "lucide-react";
+import { Send, Paperclip, Mic, MicOff, Square, X } from "lucide-react";
 
 interface ChatComposerProps {
   onSendMessage: (text: string, documentId?: string) => void;
@@ -131,14 +131,14 @@ export function ChatComposer({
     <div className="w-full max-w-3xl mx-auto px-4 pb-3 md:pb-5 pt-2">
       {/* Attached Document / Upload Error Chips */}
       {attachedDoc && (
-        <div className="flex items-center gap-2 mb-2 px-3 py-1.5 rounded-full bg-[#0F1E3D] border border-[#2563EB]/60 text-xs text-[#F8FAFC] w-fit">
-          <Paperclip className="w-3.5 h-3.5 text-[#60A5FA]" />
+        <div className="flex items-center gap-2 mb-2 px-3 py-1.5 rounded-full presum-gold-pill text-xs text-[#F4E2C7] w-fit">
+          <Paperclip className="w-3.5 h-3.5 text-[#D4AF37]" />
           <span className="font-medium truncate max-w-[220px]">{attachedDoc.filename}</span>
           <button
             type="button"
             onClick={onClearAttachedDoc}
             aria-label="Remove attached document"
-            className="p-0.5 rounded-full hover:bg-[#2563EB]/30 cursor-pointer"
+            className="p-0.5 rounded-full hover:bg-white/10 cursor-pointer"
           >
             <X className="w-3 h-3" />
           </button>
@@ -146,19 +146,19 @@ export function ChatComposer({
       )}
 
       {uploadError && (
-        <div className="mb-2 px-3 py-1.5 rounded-xl bg-rose-500/10 border border-rose-500/40 text-xs text-rose-300 flex items-center justify-between">
+        <div className="mb-2 px-3 py-1.5 rounded-xl bg-[#FF2E93]/15 border border-[#FF2E93]/50 text-xs text-[#F4E2C7] flex items-center justify-between">
           <span>{uploadError}</span>
           <button
             type="button"
             onClick={() => setUploadError(null)}
-            className="ml-2 text-rose-300 hover:text-white cursor-pointer"
+            className="ml-2 text-[#F4E2C7] hover:text-white cursor-pointer"
           >
             <X className="w-3.5 h-3.5" />
           </button>
         </div>
       )}
 
-      {/* Pill-shaped Glowing Emerald Input Bar */}
+      {/* Extruded 3D Glass Capsule with Glowing Neon Pink Border */}
       <div className="flex items-end gap-2 rounded-full presum-input-bar px-3 py-2">
         <input
           type="file"
@@ -169,14 +169,14 @@ export function ChatComposer({
           aria-label="Upload PDF document"
         />
 
-        {/* Attachment Button */}
+        {/* Champagne Gold Attachment Icon */}
         <button
           type="button"
           onClick={() => fileInputRef.current?.click()}
           disabled={isUploading}
           aria-label="Attach PDF"
           title="Attach PDF"
-          className="p-2 rounded-full text-[#94A3B8] hover:text-[#00E676] hover:bg-[#111822] transition-colors cursor-pointer disabled:opacity-50 shrink-0"
+          className="p-2 rounded-full text-[#E4C38C] hover:text-[#F4E2C7] hover:bg-white/5 transition-colors cursor-pointer disabled:opacity-50 shrink-0"
         >
           <Paperclip className="w-4 h-4" />
         </button>
@@ -189,10 +189,10 @@ export function ChatComposer({
           onKeyDown={handleKeyDown}
           placeholder="Ask Presum anything..."
           rows={1}
-          className="flex-1 bg-transparent resize-none outline-none py-1.5 text-sm md:text-[15px] text-[#F8FAFC] placeholder-[#94A3B8] max-h-[160px] leading-relaxed"
+          className="flex-1 bg-transparent resize-none outline-none py-1.5 text-sm md:text-[15px] text-[#F8FAFC] placeholder-[#E4C38C]/60 max-h-[160px] leading-relaxed"
         />
 
-        {/* Voice Mic Button */}
+        {/* Champagne Gold Microphone Icon */}
         <button
           type="button"
           onClick={handleVoiceToggle}
@@ -200,20 +200,20 @@ export function ChatComposer({
           title="Voice input"
           className={`p-2 rounded-full transition-colors cursor-pointer shrink-0 ${
             isListening
-              ? "bg-[#10B981]/20 text-[#00E676] animate-pulse"
-              : "text-[#94A3B8] hover:text-[#60A5FA] hover:bg-[#111822]"
+              ? "bg-[#FF2E93]/20 text-[#FF45A3] animate-pulse"
+              : "text-[#E4C38C] hover:text-[#F4E2C7] hover:bg-white/5"
           }`}
         >
           {isListening ? <MicOff className="w-4 h-4" /> : <Mic className="w-4 h-4" />}
         </button>
 
-        {/* Royal-Blue Send / Stop Button */}
+        {/* Glowing Circular Neon Pink Send Button with Champagne Gold Paper Airplane */}
         {isLoading && onStopStreaming ? (
           <button
             type="button"
             onClick={onStopStreaming}
             aria-label="Stop generation"
-            className="p-2.5 rounded-full bg-[#1D4ED8] hover:bg-[#2563EB] text-[#F8FAFC] shadow-[0_0_15px_rgba(37,99,235,0.45)] transition-all cursor-pointer shrink-0"
+            className="p-2.5 rounded-full bg-gradient-to-tr from-[#FF2E93] to-[#FF45A3] text-[#F4E2C7] shadow-[0_0_22px_rgba(255,46,147,0.65)] transition-all cursor-pointer shrink-0"
           >
             <Square className="w-3.5 h-3.5 fill-current" />
           </button>
@@ -225,11 +225,11 @@ export function ChatComposer({
             aria-label="Send message"
             className={`p-2.5 rounded-full transition-all duration-200 flex items-center justify-center shrink-0 ${
               input.trim() && !isLoading
-                ? "bg-gradient-to-tr from-[#1D4ED8] to-[#2563EB] text-[#F8FAFC] shadow-[0_0_16px_rgba(37,99,235,0.5)] hover:scale-105 active:scale-95 cursor-pointer"
-                : "bg-[#111822] text-[#64748B] border border-[#1E293B] cursor-not-allowed"
+                ? "bg-gradient-to-tr from-[#FF2E93] to-[#FF45A3] text-[#F4E2C7] shadow-[0_0_24px_rgba(255,46,147,0.7)] hover:scale-105 active:scale-95 cursor-pointer"
+                : "bg-[#FF2E93]/20 text-[#E4C38C]/50 border border-[#FF2E93]/35 cursor-not-allowed"
             }`}
           >
-            <ArrowUp className="w-4 h-4 stroke-[2.5]" />
+            <Send className="w-4 h-4" />
           </button>
         )}
       </div>

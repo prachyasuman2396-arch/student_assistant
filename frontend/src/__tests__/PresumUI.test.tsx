@@ -59,27 +59,21 @@ describe("Presum AI UI & Components", () => {
     expect(screen.getByText("ATP Synthesis Notes")).toBeInTheDocument();
   });
 
-  it("renders UserMessage with royal-blue bubble styling and AssistantMessage with emerald card, Markdown list, code block, and Copy Code clipboard action", async () => {
-    const onRegenerate = vi.fn();
+  it("renders UserMessage bubble and AssistantMessage card without model/latency/timestamp clutter and with only Copy button", async () => {
+    const markdown = `Here is the breakdown:
+
+- Fast **O(log n)** lookup
+- Requires a sorted array`;
 
     render(
       <div>
         <UserMessage content="Explain Python binary search." createdAt="2026-12-16T10:00:00Z" />
         <AssistantMessage
-          content={`Here is the breakdown:
-
-- Fast **O(log n)** lookup
-- Requires a sorted array
-
-\`\`\`python
-def binary_search(nums, target):
-    return 0
-\`\`\``}
+          content={markdown}
           provider="groq"
           model="openai/gpt-oss-120b"
           latencyMs={412.6}
           createdAt="2026-12-16T10:00:01Z"
-          onRegenerate={onRegenerate}
         />
       </div>
     );
@@ -91,27 +85,25 @@ def binary_search(nums, target):
     const assistantCard = screen.getByTestId("assistant-message-card");
     expect(assistantCard).toHaveClass("presum-ai-card");
     expect(screen.getByText("Presum AI")).toBeInTheDocument();
-    expect(screen.getByText("groq · openai/gpt-oss-120b")).toBeInTheDocument();
-    expect(screen.getByText("413 ms")).toBeInTheDocument();
+    expect(screen.queryByText("groq · openai/gpt-oss-120b")).not.toBeInTheDocument();
+    expect(screen.queryByText("413 ms")).not.toBeInTheDocument();
     expect(screen.getByText("O(log n)")).toBeInTheDocument();
     expect(screen.getByText("Requires a sorted array")).toBeInTheDocument();
 
-    const copyBtn = screen.getByRole("button", { name: /Copy Code/i });
+    expect(screen.queryByRole("button", { name: /Copy Code/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /Regenerate/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /Share/i })).not.toBeInTheDocument();
+
+    const copyBtn = screen.getByRole("button", { name: /^Copy$/i });
     fireEvent.click(copyBtn);
 
     await waitFor(() => {
-      expect(navigator.clipboard.writeText).toHaveBeenCalledWith(
-        "def binary_search(nums, target):\n    return 0"
-      );
+      expect(navigator.clipboard.writeText).toHaveBeenCalledWith(markdown);
       expect(screen.getByText("Copied!")).toBeInTheDocument();
     });
-
-    const regenBtn = screen.getByRole("button", { name: /Regenerate/i });
-    fireEvent.click(regenBtn);
-    expect(onRegenerate).toHaveBeenCalledTimes(1);
   });
 
-  it("renders a plain question box (no suggestion chips) in ChatComposer", () => {
+  it("renders a clean question box without suggestion chips or cards in ChatComposer", () => {
     const onSendMessage = vi.fn();
 
     render(
@@ -121,9 +113,8 @@ def binary_search(nums, target):
       />
     );
 
-    // No suggestion chips or cards: the student just types a question.
     expect(screen.queryByTestId("prompt-pills-row")).not.toBeInTheDocument();
-    expect(screen.queryByText("Explain a concept")).not.toBeInTheDocument();
+    expect(screen.queryByText("📊 Dashboard templates")).not.toBeInTheDocument();
 
     const input = screen.getByPlaceholderText("Ask Presum anything...");
     fireEvent.change(input, { target: { value: "Why does pulpitis pain linger after cold?" } });

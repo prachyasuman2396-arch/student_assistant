@@ -1,6 +1,6 @@
 import asyncio
 import time
-from typing import List, Optional, Dict, Any
+from typing import List, Optional, Dict, Any, Tuple
 from app.llm.schemas import (
     TaskType,
     ComplexityLevel,
@@ -11,7 +11,7 @@ from app.llm.schemas import (
     LLMResponse,
 )
 from app.llm.base import BaseLLMClient
-from app.llm.groq_client import GroqClient
+from app.llm.groq_client import GroqClient, _is_quota_exhausted
 from app.llm.gemini_client import GeminiClient
 from app.core.config import settings
 from app.core.logging import logger
@@ -44,6 +44,43 @@ def _counts_against_provider(error: BaseException) -> bool:
     return is_retryable(error) or status in (401, 403, 404)
 
 
+def _model_key(provider: Any, model: str) -> str:
+    pname = provider.value if isinstance(provider, ProviderName) else str(provider).lower()
+    return f"{pname}:{model}"
+
+
+def _is_model_quota_error(error: BaseException) -> bool:
+    """True when the failure is tied to a specific model's quota or existence rather than the
+    entire provider (e.g. Groq RPD limit on 120b while 20b still has quota, or retired model 404)."""
+    status = getattr(error, "status_code", None) or getattr(error, "code", None)
+    if status == 404:
+        return True
+    if _is_quota_exhausted(error):
+        return True
+    if status == 429:
+        text = str(error).lower()
+        return any(m in text for m in ("quota", "resource_exhausted", "daily", "limit "))
+    return False
+
+
+def _dedupe(items: List[str]) -> List[str]:
+    seen = set()
+    out: List[str] = []
+    for item in items:
+        if item and item not in seen:
+            seen.add(item)
+            out.append(item)
+    return out
+
+
+def _provider_models(provider: ProviderName, *, flash_first: bool = False, fast_first: bool = False) -> List[str]:
+    if provider == ProviderName.GROQ:
+        order = [settings.GROQ_FAST_MODEL, settings.GROQ_MODEL] if fast_first else [settings.GROQ_MODEL, settings.GROQ_FAST_MODEL]
+        return _dedupe(order)
+    order = [settings.GEMINI_FLASH_MODEL, settings.GEMINI_MODEL] if flash_first else [settings.GEMINI_MODEL, settings.GEMINI_FLASH_MODEL]
+    return _dedupe(order)
+
+
 class LLMRouter:
     def __init__(
         self,
@@ -58,6 +95,13 @@ class LLMRouter:
             failure_threshold=settings.LLM_BREAKER_FAILURE_THRESHOLD,
             cooldown_seconds=settings.LLM_BREAKER_COOLDOWN_SECONDS,
         )
+        # Per-model circuit breaker using the same threshold/cooldown/clock so exhausting one
+        # model (e.g. gpt-oss-120b 100 RPD) does not lock out healthy sibling models (gpt-oss-20b).
+        self.model_breaker = CircuitBreaker(
+            failure_threshold=self.breaker.failure_threshold,
+            cooldown_seconds=self.breaker.cooldown_seconds,
+            clock=self.breaker._clock,
+        )
         self._metrics: Dict[str, Any] = {
             "total_requests": 0,
             "fallback_events": 0,
@@ -67,29 +111,93 @@ class LLMRouter:
 
     @property
     def _provider_health(self) -> Dict[str, bool]:
-        return {p: self.breaker.available(p) for p in ("groq", "gemini")}
+        return {
+            "groq": self.breaker.available("groq") and any(
+                self.model_breaker.available(_model_key(ProviderName.GROQ, m))
+                for m in _provider_models(ProviderName.GROQ)
+            ),
+            "gemini": self.breaker.available("gemini") and any(
+                self.model_breaker.available(_model_key(ProviderName.GEMINI, m))
+                for m in _provider_models(ProviderName.GEMINI)
+            ),
+        }
 
-    def record_success(self, provider: str) -> None:
+    def record_success(self, provider: str, model: Optional[str] = None) -> None:
         p = provider.lower()
         self.breaker.record_success(p)
+        if model:
+            self.model_breaker.record_success(_model_key(p, model))
         if p in self._metrics["provider_requests"]:
             self._metrics["provider_requests"][p] += 1
         self._metrics["total_requests"] += 1
 
-    def record_failure(self, provider: str, error: Optional[BaseException] = None) -> None:
-        """Count a failure against the provider. Client errors (400, validation, our own
-        budget) say nothing about provider health and do not count."""
+    def record_failure(
+        self,
+        provider: str,
+        error: Optional[BaseException] = None,
+        model: Optional[str] = None,
+        record_provider: bool = True,
+    ) -> None:
+        """Count a failure against the model (and provider when appropriate). Client errors (400,
+        validation, our own budget) say nothing about health and do not count."""
         p = provider.lower()
         self._metrics["errors"] += 1
-        if error is None or _counts_against_provider(error):
+        if error is not None and not _counts_against_provider(error):
+            return
+        if model:
+            key = _model_key(p, model)
+            if error is not None and _is_model_quota_error(error):
+                self.model_breaker.trip(key)
+                if p in ("groq", "gemini") and any(
+                    self.model_breaker.available(_model_key(p, m))
+                    for m in _provider_models(ProviderName(p))
+                ):
+                    return
+            else:
+                self.model_breaker.record_failure(key)
+        if record_provider:
             self.breaker.record_failure(p)
 
-    def get_metrics(self) -> Dict[str, Any]:
-        return {**self._metrics, "provider_health": dict(self._provider_health),
-                "circuit_state": self.breaker.snapshot()}
+    def _record_attempt_failures(
+        self,
+        failed_attempts: List[Tuple[ProviderName, str, BaseException]],
+        succeeded_provider: Optional[ProviderName] = None,
+    ) -> None:
+        provider_recorded = set()
+        for prov, mod, err in failed_attempts:
+            should_record_provider = (
+                prov != succeeded_provider and prov not in provider_recorded
+            )
+            self.record_failure(prov.value, err, model=mod, record_provider=should_record_provider)
+            if should_record_provider and (err is None or _counts_against_provider(err)):
+                if not (_is_model_quota_error(err) and any(
+                    self.model_breaker.available(_model_key(prov, m))
+                    for m in _provider_models(prov)
+                )):
+                    provider_recorded.add(prov)
 
-    def _client_for(self, provider: ProviderName) -> BaseLLMClient:
+    def get_metrics(self) -> Dict[str, Any]:
+        return {
+            **self._metrics,
+            "provider_health": dict(self._provider_health),
+            "circuit_state": self.breaker.snapshot(),
+            "model_circuit_state": self.model_breaker.snapshot(),
+        }
+
+    def _model_available(self, provider: ProviderName, model: str) -> bool:
+        return self.breaker.available(provider.value) and self.model_breaker.available(_model_key(provider, model))
+
+    def _pick_available_model(self, provider: ProviderName, order: List[str]) -> str:
+        deduped = _dedupe(order)
+        for mod in deduped:
+            if self._model_available(provider, mod):
+                return mod
+        return deduped[0]
+
+    def _client_for(self, provider: ProviderName, model: Optional[str] = None) -> BaseLLMClient:
         self.breaker.begin(provider.value)
+        if model:
+            self.model_breaker.begin(_model_key(provider, model))
         return self.groq_client if provider == ProviderName.GROQ else self.gemini_client
 
     def select_model(
@@ -134,7 +242,7 @@ class LLMRouter:
                 raise ValueError("Multimodal analysis requires Gemini, but Gemini is disabled or unhealthy.")
             return SelectedModelInfo(
                 provider=ProviderName.GEMINI,
-                model=settings.GEMINI_MODEL,
+                model=self._pick_available_model(ProviderName.GEMINI, [settings.GEMINI_MODEL, settings.GEMINI_FLASH_MODEL]),
                 timeout_seconds=settings.GEMINI_TIMEOUT_SECONDS,
                 max_retries=settings.GEMINI_MAX_RETRIES,
                 fallback_provider=None,
@@ -150,11 +258,13 @@ class LLMRouter:
             if settings.ENABLE_GEMINI and gemini_healthy:
                 return SelectedModelInfo(
                     provider=ProviderName.GEMINI,
-                    model=settings.GEMINI_MODEL,
+                    model=self._pick_available_model(ProviderName.GEMINI, [settings.GEMINI_MODEL, settings.GEMINI_FLASH_MODEL]),
                     timeout_seconds=settings.GEMINI_TIMEOUT_SECONDS,
                     max_retries=settings.GEMINI_MAX_RETRIES,
                     fallback_provider=ProviderName.GROQ if groq_healthy else None,
-                    fallback_model=settings.GROQ_MODEL if groq_healthy else None,
+                    fallback_model=self._pick_available_model(
+                        ProviderName.GROQ, [settings.GROQ_MODEL, settings.GROQ_FAST_MODEL]
+                    ) if groq_healthy else None,
                 )
 
         # 3. Fast tasks (classification, query rewriting, fast conversation, study cards, short verification)
@@ -166,45 +276,51 @@ class LLMRouter:
             TaskType.VERIFICATION,
         ) or complexity == ComplexityLevel.LOW:
             if groq_healthy:
-                fast_model = (
-                    settings.GROQ_FAST_MODEL
+                groq_order = (
+                    [settings.GROQ_FAST_MODEL, settings.GROQ_MODEL]
                     if task_type == TaskType.CLASSIFICATION
-                    else settings.GROQ_MODEL
+                    else [settings.GROQ_MODEL, settings.GROQ_FAST_MODEL]
                 )
                 return SelectedModelInfo(
                     provider=ProviderName.GROQ,
-                    model=fast_model,
+                    model=self._pick_available_model(ProviderName.GROQ, groq_order),
                     timeout_seconds=settings.GROQ_TIMEOUT_SECONDS,
                     max_retries=settings.GROQ_MAX_RETRIES,
                     fallback_provider=ProviderName.GEMINI if (settings.ENABLE_GEMINI and gemini_healthy) else None,
-                    fallback_model=settings.GEMINI_FLASH_MODEL if (settings.ENABLE_GEMINI and gemini_healthy) else None,
+                    fallback_model=self._pick_available_model(
+                        ProviderName.GEMINI, [settings.GEMINI_FLASH_MODEL, settings.GEMINI_MODEL]
+                    ) if (settings.ENABLE_GEMINI and gemini_healthy) else None,
                 )
 
         # 4. Default provider fallback based on configuration
         if settings.DEFAULT_LLM_PROVIDER.lower() == "gemini" and settings.ENABLE_GEMINI and gemini_healthy:
             return SelectedModelInfo(
                 provider=ProviderName.GEMINI,
-                model=settings.GEMINI_MODEL,
+                model=self._pick_available_model(ProviderName.GEMINI, [settings.GEMINI_MODEL, settings.GEMINI_FLASH_MODEL]),
                 timeout_seconds=settings.GEMINI_TIMEOUT_SECONDS,
                 max_retries=settings.GEMINI_MAX_RETRIES,
                 fallback_provider=ProviderName.GROQ if groq_healthy else None,
-                fallback_model=settings.GROQ_MODEL if groq_healthy else None,
+                fallback_model=self._pick_available_model(
+                    ProviderName.GROQ, [settings.GROQ_MODEL, settings.GROQ_FAST_MODEL]
+                ) if groq_healthy else None,
             )
 
         # Standard default is Groq
         if groq_healthy:
             return SelectedModelInfo(
                 provider=ProviderName.GROQ,
-                model=settings.GROQ_MODEL,
+                model=self._pick_available_model(ProviderName.GROQ, [settings.GROQ_MODEL, settings.GROQ_FAST_MODEL]),
                 timeout_seconds=settings.GROQ_TIMEOUT_SECONDS,
                 max_retries=settings.GROQ_MAX_RETRIES,
                 fallback_provider=ProviderName.GEMINI if (settings.ENABLE_GEMINI and gemini_healthy) else None,
-                fallback_model=settings.GEMINI_FLASH_MODEL if (settings.ENABLE_GEMINI and gemini_healthy) else None,
+                fallback_model=self._pick_available_model(
+                    ProviderName.GEMINI, [settings.GEMINI_FLASH_MODEL, settings.GEMINI_MODEL]
+                ) if (settings.ENABLE_GEMINI and gemini_healthy) else None,
             )
         elif settings.ENABLE_GEMINI and gemini_healthy:
             return SelectedModelInfo(
                 provider=ProviderName.GEMINI,
-                model=settings.GEMINI_FLASH_MODEL,
+                model=self._pick_available_model(ProviderName.GEMINI, [settings.GEMINI_FLASH_MODEL, settings.GEMINI_MODEL]),
                 timeout_seconds=settings.GEMINI_TIMEOUT_SECONDS,
                 max_retries=settings.GEMINI_MAX_RETRIES,
                 fallback_provider=None,
@@ -212,6 +328,42 @@ class LLMRouter:
             )
         else:
             raise RuntimeError("No healthy LLM provider is currently available.")
+
+    def _candidate_chain(
+        self,
+        routing_info: SelectedModelInfo,
+        task_type: TaskType,
+        required_capabilities: Optional[List[Capability]] = None,
+    ) -> List[Tuple[ProviderName, str]]:
+        """Ordered deduplicated list of (provider, model) candidates: primary, primary
+        cross-provider fallback, then remaining healthy alternate models on both providers."""
+        req_caps = set(required_capabilities or [])
+        multimodal_only = Capability.MULTIMODAL in req_caps or task_type == TaskType.MULTIMODAL
+
+        candidates: List[Tuple[ProviderName, str]] = [(routing_info.provider, routing_info.model)]
+        if routing_info.fallback_provider and routing_info.fallback_model:
+            candidates.append((routing_info.fallback_provider, routing_info.fallback_model))
+
+        if settings.ENABLE_GEMINI:
+            for mod in _provider_models(ProviderName.GEMINI, flash_first=(routing_info.provider == ProviderName.GROQ)):
+                candidates.append((ProviderName.GEMINI, mod))
+        if not multimodal_only:
+            for mod in _provider_models(ProviderName.GROQ, fast_first=(task_type == TaskType.CLASSIFICATION)):
+                candidates.append((ProviderName.GROQ, mod))
+
+        seen = set()
+        chain: List[Tuple[ProviderName, str]] = []
+        for idx, pair in enumerate(candidates):
+            if pair in seen:
+                continue
+            seen.add(pair)
+            prov, mod = pair
+            if prov == ProviderName.GEMINI and not settings.ENABLE_GEMINI:
+                continue
+            if idx > 0 and not self._model_available(prov, mod):
+                continue
+            chain.append(pair)
+        return chain
 
     @staticmethod
     def _bounded_max_tokens(max_tokens: Optional[int]) -> int:
@@ -272,56 +424,44 @@ class LLMRouter:
                 context_length=context_length,
                 required_capabilities=required_capabilities,
             )
+            candidates = self._candidate_chain(routing_info, task_type, required_capabilities)
+            failed_attempts: List[Tuple[ProviderName, str, BaseException]] = []
+            last_error: Optional[BaseException] = None
 
-            primary_client = self._client_for(routing_info.provider)
-
-            try:
-                # Every provider call is bounded here: a stalled request (seen live: 294 s) must
-                # time out and fall back, wherever in the graph it is made.
-                resp = await asyncio.wait_for(primary_client.generate(
-                    messages=messages,
-                    model=routing_info.model,
-                    temperature=temperature,
-                    max_tokens=max_tokens,
-                    timeout=routing_info.timeout_seconds,
-                    **structured,
-                ), timeout=routing_info.timeout_seconds)
-                self.record_success(routing_info.provider.value)
-                self._charge(messages, resp.tokens_used, resp.content)
-                self._observe(sp, resp, fallback=False, started=t0)
-                return resp
-            except Exception as primary_error:
-                self.record_failure(routing_info.provider.value, primary_error)
-                logger.warning(
-                    f"Primary provider {routing_info.provider.value} failed: {primary_error}. Evaluating fallback..."
-                )
-
-                if routing_info.fallback_provider and routing_info.fallback_model:
-                    self._metrics["fallback_events"] += 1
-                    fallback_client = self._client_for(routing_info.fallback_provider)
-                    logger.info(
-                        f"Switching to fallback provider {routing_info.fallback_provider.value} (model={routing_info.fallback_model})"
+            for idx, (prov, mod) in enumerate(candidates):
+                if idx > 0:
+                    if idx == 1:
+                        self._metrics["fallback_events"] += 1
+                    logger.info(f"Switching to fallback provider {prov.value} (model={mod})")
+                client = self._client_for(prov, model=mod)
+                call_timeout = routing_info.timeout_seconds if idx == 0 else _provider_timeout(prov)
+                try:
+                    # Every provider call is bounded here: a stalled request (seen live: 294 s) must
+                    # time out and fall back, wherever in the graph it is made.
+                    resp = await asyncio.wait_for(client.generate(
+                        messages=messages,
+                        model=mod,
+                        temperature=temperature,
+                        max_tokens=max_tokens,
+                        timeout=call_timeout,
+                        **structured,
+                    ), timeout=call_timeout)
+                    self._record_attempt_failures(failed_attempts, succeeded_provider=prov)
+                    self.record_success(prov.value, model=mod)
+                    self._charge(messages, resp.tokens_used, resp.content)
+                    self._observe(sp, resp, fallback=(idx > 0), started=t0)
+                    return resp
+                except Exception as err:
+                    failed_attempts.append((prov, mod, err))
+                    last_error = err
+                    logger.warning(
+                        f"Provider {prov.value} (model={mod}) failed: {err}. Evaluating fallback..."
                     )
-                    try:
-                        fallback_resp = await asyncio.wait_for(fallback_client.generate(
-                            messages=messages,
-                            model=routing_info.fallback_model,
-                            temperature=temperature,
-                            max_tokens=max_tokens,
-                            **structured,
-                        ), timeout=_provider_timeout(routing_info.fallback_provider))
-                        self.record_success(routing_info.fallback_provider.value)
-                        self._charge(messages, fallback_resp.tokens_used, fallback_resp.content)
-                        self._observe(sp, fallback_resp, fallback=True, started=t0)
-                        return fallback_resp
-                    except Exception as fallback_error:
-                        self.record_failure(routing_info.fallback_provider.value, fallback_error)
-                        logger.error(
-                            f"Fallback provider {routing_info.fallback_provider.value} also failed: {fallback_error}"
-                        )
-                        raise fallback_error
-                else:
-                    raise primary_error
+
+            self._record_attempt_failures(failed_attempts, succeeded_provider=None)
+            assert last_error is not None
+            logger.error(f"All LLM candidates failed ({len(failed_attempts)} attempts): {last_error}")
+            raise last_error
 
     async def stream_with_fallback(
         self,
@@ -339,11 +479,13 @@ class LLMRouter:
         max_tokens = self._bounded_max_tokens(max_tokens)
         streamed: List[str] = []
         provider, model = "", ""
+        stream_state = {"fallback": False}
         with telemetry.span("llm.call", llm__task_type=task_type.value, llm__stream=True) as sp:
             t0 = time.perf_counter()
             try:
                 async for item in self._stream_with_fallback_inner(
-                    task_type, messages, complexity, context_length, required_capabilities, temperature, max_tokens
+                    task_type, messages, complexity, context_length, required_capabilities,
+                    temperature, max_tokens, stream_state,
                 ):
                     streamed.append(item["token"])
                     provider, model = item.get("provider", provider), item.get("model", model)
@@ -355,7 +497,7 @@ class LLMRouter:
                     prompt = sum(estimate_tokens(m.content) for m in messages)
                     completion = estimate_tokens("".join(streamed))
                     cost = telemetry.record_llm_call(sp, provider, model, prompt, completion, prompt + completion,
-                                                     fallback=False, latency_s=time.perf_counter() - t0)
+                                                     fallback=stream_state["fallback"], latency_s=time.perf_counter() - t0)
                     budget = current_budget()
                     if budget is not None:
                         budget.charge_cost(cost)
@@ -369,6 +511,7 @@ class LLMRouter:
         required_capabilities: Optional[List[Capability]],
         temperature: float,
         max_tokens: Optional[int],
+        stream_state: Optional[Dict[str, bool]] = None,
     ):
         routing_info = self.select_provider(
             task_type=task_type,
@@ -376,52 +519,48 @@ class LLMRouter:
             context_length=context_length,
             required_capabilities=required_capabilities,
         )
+        candidates = self._candidate_chain(routing_info, task_type, required_capabilities)
+        failed_attempts: List[Tuple[ProviderName, str, BaseException]] = []
+        last_error: Optional[BaseException] = None
 
-        primary_client = self._client_for(routing_info.provider)
-
-        tokens_yielded = 0
-        try:
-            async for token in _bounded_stream(primary_client.stream_generate(
-                messages=messages,
-                model=routing_info.model,
-                temperature=temperature,
-                max_tokens=max_tokens,
-                timeout=routing_info.timeout_seconds,
-            ), routing_info.timeout_seconds):
-                tokens_yielded += 1
-                yield {
-                    "token": token,
-                    "provider": routing_info.provider.value,
-                    "model": routing_info.model,
-                }
-            self.record_success(routing_info.provider.value)
-        except Exception as primary_error:
-            self.record_failure(routing_info.provider.value, primary_error)
-            logger.warning(
-                f"Primary streaming provider {routing_info.provider.value} failed: {primary_error} (tokens_yielded={tokens_yielded})"
-            )
-            if tokens_yielded == 0 and routing_info.fallback_provider and routing_info.fallback_model:
-                self._metrics["fallback_events"] += 1
-                fallback_client = self._client_for(routing_info.fallback_provider)
-                logger.info(
-                    f"Switching streaming to fallback {routing_info.fallback_provider.value} ({routing_info.fallback_model})"
+        for idx, (prov, mod) in enumerate(candidates):
+            if idx > 0:
+                if idx == 1:
+                    self._metrics["fallback_events"] += 1
+                if stream_state is not None:
+                    stream_state["fallback"] = True
+                logger.info(f"Switching streaming to fallback {prov.value} ({mod})")
+            client = self._client_for(prov, model=mod)
+            call_timeout = routing_info.timeout_seconds if idx == 0 else _provider_timeout(prov)
+            tokens_yielded = 0
+            try:
+                async for token in _bounded_stream(client.stream_generate(
+                    messages=messages,
+                    model=mod,
+                    temperature=temperature,
+                    max_tokens=max_tokens,
+                    timeout=call_timeout,
+                ), call_timeout):
+                    tokens_yielded += 1
+                    yield {
+                        "token": token,
+                        "provider": prov.value,
+                        "model": mod,
+                    }
+                self._record_attempt_failures(failed_attempts, succeeded_provider=prov)
+                self.record_success(prov.value, model=mod)
+                return
+            except Exception as err:
+                failed_attempts.append((prov, mod, err))
+                last_error = err
+                logger.warning(
+                    f"Streaming provider {prov.value} (model={mod}) failed: {err} (tokens_yielded={tokens_yielded})"
                 )
-                try:
-                    async for token in _bounded_stream(fallback_client.stream_generate(
-                        messages=messages,
-                        model=routing_info.fallback_model,
-                        temperature=temperature,
-                        max_tokens=max_tokens,
-                    ), _provider_timeout(routing_info.fallback_provider)):
-                        yield {
-                            "token": token,
-                            "provider": routing_info.fallback_provider.value,
-                            "model": routing_info.fallback_model,
-                        }
-                    self.record_success(routing_info.fallback_provider.value)
-                except Exception as fallback_error:
-                    self.record_failure(routing_info.fallback_provider.value, fallback_error)
-                    raise fallback_error
-            else:
-                raise primary_error
+                if tokens_yielded > 0:
+                    # Mid-stream failure cannot cleanly replay already emitted tokens on another model.
+                    break
+
+        self._record_attempt_failures(failed_attempts, succeeded_provider=None)
+        assert last_error is not None
+        raise last_error
 

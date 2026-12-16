@@ -102,14 +102,14 @@ function ProfileSettingsForm({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/75 backdrop-blur-md">
-      <div className="w-full max-w-lg rounded-2xl bg-[#0D1219] border border-[#1E293B] shadow-2xl overflow-hidden">
-        <div className="flex items-center justify-between px-6 py-4 border-b border-[#1E293B]">
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/85 backdrop-blur-md">
+      <div className="w-full max-w-lg rounded-2xl presum-ai-card overflow-hidden">
+        <div className="flex items-center justify-between px-6 py-4 border-b border-white/10">
           <div>
-            <h2 className="text-base font-semibold text-[#F8FAFC]">
+            <h2 className="text-base font-semibold text-[#F4E2C7]">
               Presum AI Profile & Preferences
             </h2>
-            <p className="text-xs text-[#94A3B8]">
+            <p className="text-xs text-[#A1A1AA]">
               Personalize how Presum AI adapts explanations and study workflows
             </p>
           </div>
@@ -117,7 +117,7 @@ function ProfileSettingsForm({
             type="button"
             onClick={onClose}
             aria-label="Close settings"
-            className="p-1.5 rounded-lg hover:bg-[#111822] text-[#94A3B8] hover:text-[#F8FAFC] cursor-pointer"
+            className="p-1.5 rounded-lg hover:bg-white/5 text-[#E4C38C] hover:text-[#F4E2C7] cursor-pointer"
           >
             <X className="w-4 h-4" />
           </button>
@@ -128,14 +128,14 @@ function ProfileSettingsForm({
             <div
               className={`flex items-center gap-2 p-3 rounded-xl text-xs ${
                 statusMsg.type === "success"
-                  ? "bg-[#10B981]/15 border border-[#10B981]/40 text-[#00E676]"
-                  : "bg-rose-500/15 border border-rose-500/40 text-rose-300"
+                  ? "bg-[#D4AF37]/15 border border-[#D4AF37]/50 text-[#F4E2C7]"
+                  : "bg-[#FF2E93]/15 border border-[#FF2E93]/50 text-[#FF45A3]"
               }`}
             >
               {statusMsg.type === "success" ? (
-                <CheckCircle2 className="w-4 h-4 shrink-0" />
+                <CheckCircle2 className="w-4 h-4 text-[#D4AF37] shrink-0" />
               ) : (
-                <AlertCircle className="w-4 h-4 shrink-0" />
+                <AlertCircle className="w-4 h-4 text-[#FF45A3] shrink-0" />
               )}
               <span>{statusMsg.text}</span>
             </div>
@@ -143,36 +143,36 @@ function ProfileSettingsForm({
 
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
             <div>
-              <label className="block text-xs font-medium text-[#CBD5E1] mb-1">Display Name</label>
+              <label className="block text-xs font-medium text-[#E4C38C] mb-1">Display Name</label>
               <input
                 type="text"
                 value={preferredName}
                 onChange={(e) => setPreferredName(e.target.value)}
-                className="w-full px-3 py-2 rounded-xl bg-[#111822] border border-[#1E293B] focus:border-[#10B981] outline-none text-sm text-[#F8FAFC]"
+                className="w-full px-3 py-2 rounded-xl bg-black/75 border border-white/15 focus:border-[#FF2E93] outline-none text-sm text-[#F8FAFC]"
               />
             </div>
 
             <div>
-              <label className="block text-xs font-medium text-[#CBD5E1] mb-1">Account Email</label>
+              <label className="block text-xs font-medium text-[#E4C38C] mb-1">Account Email</label>
               <input
                 type="email"
                 disabled
                 value={authUser?.email || ""}
-                className="w-full px-3 py-2 rounded-xl bg-[#111822] border border-[#1E293B] text-sm text-[#64748B] cursor-not-allowed"
+                className="w-full px-3 py-2 rounded-xl bg-black/50 border border-white/10 text-sm text-[#71717A] cursor-not-allowed"
               />
             </div>
           </div>
 
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
             <div>
-              <label className="block text-xs font-medium text-[#CBD5E1] mb-1">Program / Level</label>
+              <label className="block text-xs font-medium text-[#E4C38C] mb-1">Program / Level</label>
               <select
                 value={currentLevel}
                 onChange={(e) => setCurrentLevel(e.target.value)}
-                className="w-full px-3 py-2 rounded-xl bg-[#111822] border border-[#1E293B] focus:border-[#10B981] outline-none text-sm text-[#F8FAFC]"
+                className="w-full px-3 py-2 rounded-xl bg-black/75 border border-white/15 focus:border-[#FF2E93] outline-none text-sm text-[#F8FAFC]"
               >
                 {LEVELS.map((lvl) => (
-                  <option key={lvl} value={lvl} className="bg-[#0D1219]">
+                  <option key={lvl} value={lvl} className="bg-[#000000]">
                     {lvl}
                   </option>
                 ))}
@@ -180,26 +180,26 @@ function ProfileSettingsForm({
             </div>
 
             <div>
-              <label className="block text-xs font-medium text-[#CBD5E1] mb-1">Institution</label>
+              <label className="block text-xs font-medium text-[#E4C38C] mb-1">Institution</label>
               <input
                 type="text"
                 value={institution}
                 onChange={(e) => setInstitution(e.target.value)}
                 placeholder="Optional"
-                className="w-full px-3 py-2 rounded-xl bg-[#111822] border border-[#1E293B] focus:border-[#10B981] outline-none text-sm text-[#F8FAFC]"
+                className="w-full px-3 py-2 rounded-xl bg-black/75 border border-white/15 focus:border-[#FF2E93] outline-none text-sm text-[#F8FAFC]"
               />
             </div>
           </div>
 
           <div>
-            <label className="block text-xs font-medium text-[#CBD5E1] mb-1">Subject Focus</label>
+            <label className="block text-xs font-medium text-[#E4C38C] mb-1">Subject Focus</label>
             <select
               value={discipline}
               onChange={(e) => setDiscipline(e.target.value)}
-              className="w-full px-3 py-2 rounded-xl bg-[#111822] border border-[#1E293B] focus:border-[#10B981] outline-none text-sm text-[#F8FAFC]"
+              className="w-full px-3 py-2 rounded-xl bg-black/75 border border-white/15 focus:border-[#FF2E93] outline-none text-sm text-[#F8FAFC]"
             >
               {DISCIPLINES.map((d) => (
-                <option key={d} value={d} className="bg-[#0D1219]">
+                <option key={d} value={d} className="bg-[#000000]">
                   {d}
                 </option>
               ))}
@@ -207,16 +207,16 @@ function ProfileSettingsForm({
           </div>
 
           <div>
-            <label className="block text-xs font-medium text-[#CBD5E1] mb-1">
+            <label className="block text-xs font-medium text-[#E4C38C] mb-1">
               Explanation Style
             </label>
             <select
               value={explanationStyle}
               onChange={(e) => setExplanationStyle(e.target.value)}
-              className="w-full px-3 py-2 rounded-xl bg-[#111822] border border-[#1E293B] focus:border-[#10B981] outline-none text-sm text-[#F8FAFC]"
+              className="w-full px-3 py-2 rounded-xl bg-black/75 border border-white/15 focus:border-[#FF2E93] outline-none text-sm text-[#F8FAFC]"
             >
               {EXPLANATION_STYLES.map((st) => (
-                <option key={st.value} value={st.value} className="bg-[#0D1219]">
+                <option key={st.value} value={st.value} className="bg-[#000000]">
                   {st.label}
                 </option>
               ))}
@@ -224,25 +224,25 @@ function ProfileSettingsForm({
           </div>
 
           <div>
-            <label className="block text-xs font-medium text-[#CBD5E1] mb-1">
+            <label className="block text-xs font-medium text-[#E4C38C] mb-1">
               Learning Goals (comma-separated)
             </label>
             <input
               type="text"
               value={goalsText}
               onChange={(e) => setGoalsText(e.target.value)}
-              className="w-full px-3 py-2 rounded-xl bg-[#111822] border border-[#1E293B] focus:border-[#10B981] outline-none text-sm text-[#F8FAFC]"
+              className="w-full px-3 py-2 rounded-xl bg-black/75 border border-white/15 focus:border-[#FF2E93] outline-none text-sm text-[#F8FAFC]"
             />
           </div>
 
-          <div className="flex items-center justify-between pt-3 border-t border-[#1E293B]">
+          <div className="flex items-center justify-between pt-3 border-t border-white/10">
             <button
               type="button"
               onClick={() => {
                 onClose();
                 onLogout();
               }}
-              className="flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-medium text-rose-400 hover:bg-rose-500/10 cursor-pointer"
+              className="flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-medium text-[#FF45A3] hover:bg-[#FF2E93]/15 cursor-pointer"
             >
               <LogOut className="w-3.5 h-3.5" />
               <span>Sign Out</span>
@@ -252,14 +252,14 @@ function ProfileSettingsForm({
               <button
                 type="button"
                 onClick={onClose}
-                className="px-4 py-2 rounded-xl text-xs font-medium text-[#94A3B8] hover:bg-[#111822] cursor-pointer"
+                className="px-4 py-2 rounded-xl text-xs font-medium text-[#A1A1AA] hover:bg-white/5 cursor-pointer"
               >
                 Cancel
               </button>
               <button
                 type="submit"
                 disabled={isSaving}
-                className="flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#2563EB] hover:bg-[#1D4ED8] disabled:opacity-50 text-[#F8FAFC] text-xs font-semibold cursor-pointer"
+                className="flex items-center gap-1.5 px-4 py-2 rounded-xl bg-gradient-to-r from-[#FF2E93] to-[#FF45A3] disabled:opacity-50 text-[#F4E2C7] text-xs font-semibold cursor-pointer"
               >
                 <Save className="w-3.5 h-3.5" />
                 <span>{isSaving ? "Saving..." : "Save Preferences"}</span>

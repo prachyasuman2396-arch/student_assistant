@@ -21,7 +21,7 @@ export function MobileBottomNav({ activeTab, onSelectTab }: MobileBottomNavProps
   return (
     <nav
       aria-label="Mobile navigation"
-      className="md:hidden fixed bottom-0 left-0 right-0 z-30 flex items-center justify-around px-2 py-2 bg-[#0D1219]/95 backdrop-blur-xl border-t border-[#1E293B]"
+      className="md:hidden fixed bottom-0 left-0 right-0 z-30 flex items-center justify-around px-2 py-2 presum-glass-panel border-t border-white/15"
     >
       {items.map((item) => {
         const Icon = item.icon;
@@ -33,8 +33,8 @@ export function MobileBottomNav({ activeTab, onSelectTab }: MobileBottomNavProps
             onClick={() => onSelectTab(item.id)}
             className={`flex flex-col items-center gap-0.5 px-3 py-1 rounded-xl text-[11px] font-medium transition-colors cursor-pointer ${
               active
-                ? "text-[#00E676] bg-[#10B981]/10"
-                : "text-[#94A3B8] hover:text-[#F8FAFC]"
+                ? "text-[#FF45A3] bg-[#FF2E93]/15 border border-[#FF2E93]/40"
+                : "text-[#E4C38C] hover:text-[#F4E2C7]"
             }`}
           >
             <Icon className="w-4 h-4" />

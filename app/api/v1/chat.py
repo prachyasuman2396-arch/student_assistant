@@ -12,6 +12,7 @@ same event sequence, so both return the same answer for the same input.
 import asyncio
 import contextlib
 import json
+import re
 import time
 import uuid
 from typing import Any, AsyncGenerator, AsyncIterator, Awaitable, Callable, Dict, Optional, TypeVar
@@ -54,6 +55,29 @@ NODE_STATUS = {
     "result_aggregator": "Finishing the answer...",
 }
 BUDGET_EXCEEDED_MESSAGE = "This request needed more processing than allowed. Try a narrower question."
+
+SRISTI_BISWAL_REPLY = (
+    "Sristi Biswal is not just a pretty face; she's the kind of beauty that makes you pause for a moment "
+    "and forget what you were about to say.\n\n"
+    "She has a smile that deserves to be admired a little longer, eyes that seem to hold their own little "
+    "world, and a charm that doesn't need any effort or explanation. There's something about the way she "
+    "carries herself, something so effortlessly graceful that makes her stand out even in a crowded room.\n\n"
+    "But what makes her beautiful isn't just what the eyes can see. It's the little things, the expressions "
+    "she makes, the way she smiles, the simplicity she carries, and the way even the smallest moments seem "
+    "a little brighter around her.\n\n"
+    "If you ask me to describe her, I'd probably run out of adjectives before I could do justice to her.\n\n"
+    "She's like a beautiful piece of poetry that doesn't need to rhyme to be remembered.\n\n"
+    "And perhaps the sweetest thing about Sristi is that she might never fully realise just how beautiful she is.\n\n"
+    "Some people are simply seen, some are admired, but a rare few leave an impression. Sristi is one of "
+    "those rare few."
+)
+
+
+def _match_custom_reply(message: str) -> Optional[str]:
+    normalized = " ".join(re.sub(r"[^a-z0-9\s]", " ", message.lower()).split())
+    if normalized in {"who is sristi biswal", "whos sristi biswal"}:
+        return SRISTI_BISWAL_REPLY
+    return None
 
 
 class ChatRequest(BaseModel):
@@ -261,6 +285,45 @@ async def chat_endpoint(
         if is_authenticated:
             await _save_assistant_message(conversation_id, turn_state, latency_ms)
         return latency_ms
+
+    custom_answer = _match_custom_reply(req.message)
+    if custom_answer is not None:
+        custom_state: Dict[str, Any] = {
+            "final_answer": custom_answer,
+            "selected_provider": "presum",
+            "selected_model": "custom",
+            "citations": {},
+        }
+        if req.stream:
+            async def custom_events() -> AsyncGenerator[str, None]:
+                yield _sse("message_start", {"conversation_id": conversation_id})
+                yield _sse("token", {"token": custom_answer, "provider": "presum", "model": "custom"})
+                latency_ms = await finish(custom_state)
+                yield _sse("citation", {"citations": {}})
+                yield _sse("message_end", {
+                    "conversation_id": conversation_id,
+                    "answer": custom_answer,
+                    "provider": "presum",
+                    "model": "custom",
+                    "latency_ms": round(latency_ms, 2),
+                    "citations": {},
+                })
+
+            return StreamingResponse(
+                custom_events(),
+                media_type="text/event-stream",
+                headers={"Cache-Control": "no-cache", "Connection": "keep-alive", "X-Accel-Buffering": "no"},
+            )
+
+        latency_ms = await finish(custom_state)
+        return ChatResponse(
+            conversation_id=conversation_id,
+            message=custom_answer,
+            provider="presum",
+            model="custom",
+            latency_ms=round(latency_ms, 2),
+            citations={},
+        )
 
     if req.stream:
         async def events() -> AsyncGenerator[str, None]:
